@@ -67,6 +67,7 @@ import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.ChevronRight
@@ -430,6 +431,13 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
                 prefill = chat.composerPrefill,
                 attachMenu = attachMenu,
                 onAttachMenu = { attachMenu = it },
+                // vc63: official shows the active model in the composer action row;
+                // title-cased slug like the official ("...ud-iq2_xs" → "Ud Iq2 Xs")
+                modelName = chat.model?.split('-', '_', '.')
+                    ?.filter { it.isNotBlank() }
+                    ?.joinToString(" ") { w -> w.replaceFirstChar { c -> c.uppercaseChar() } }
+                    ?: "",
+                onModelClick = { vm.openModelSheet() },
             )
         },
         containerColor = HmBackground,
@@ -1591,6 +1599,8 @@ private fun ChatComposer(
     prefill: String?,
     attachMenu: Boolean = false,
     onAttachMenu: (Boolean) -> Unit = {},
+    modelName: String = "",
+    onModelClick: () -> Unit = {},
 ) {
     var text by remember { mutableStateOf("") }
     var barHPx by remember { mutableIntStateOf(0) }
@@ -1888,26 +1898,16 @@ private fun ChatComposer(
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Row(
+            // vc63 official two-row pill (VERIFIED 2026-11-28): text row on top, action
+            // row below = [+] + tappable model icon/name chip + mic/send/stop circle.
+            Column(
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(28.dp))
                     .background(HmSurface)
                     .padding(start = 4.dp, end = 8.dp, top = 2.dp, bottom = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(HmAccentCircle.copy(alpha = 0.55f))
-                        .clickable { onAttachMenu(!attachMenu) }, // vc52
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Outlined.Add, contentDescription = "Add attachment",
-                        tint = HmTextPrimary, modifier = Modifier.size(20.dp))
-                }
-                OutlinedTextField(
+            OutlinedTextField(
                     value = text,
                     onValueChange = { text = it },
                     placeholder = {
@@ -1931,7 +1931,7 @@ private fun ChatComposer(
                     ),
                     singleLine = running,
                     modifier = Modifier
-                        .weight(1f)
+                        .fillMaxWidth()
                         .heightIn(max = 140.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = Color.Transparent,
@@ -1945,6 +1945,38 @@ private fun ChatComposer(
                     shape = RoundedCornerShape(22.dp),
                     maxLines = 5,
                 )
+                // vc63 action row (official): [+] + tappable model chip + mic/send/stop
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(HmAccentCircle.copy(alpha = 0.55f))
+                        .clickable { onAttachMenu(!attachMenu) }, // vc52
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Outlined.Add, contentDescription = "Add attachment",
+                        tint = HmTextPrimary, modifier = Modifier.size(20.dp))
+                }
+                if (modelName.isNotBlank()) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { onModelClick() }
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        // official shows the provider glyph; clone approximates with a
+                        // purple sparkle (no provider icon assets ported)
+                        Icon(Icons.Outlined.AutoAwesome, contentDescription = null,
+                            tint = HmPurple, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(modelName, color = HmTextMuted, fontSize = 13.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false))
+                    }
+                }
+                Spacer(Modifier.weight(1f))
                 if (running) {
                     // vc49: mic becomes the stop square — #402B43 circle + cream square
                     Box(
@@ -1988,7 +2020,8 @@ private fun ChatComposer(
                             tint = Color.White, modifier = Modifier.size(20.dp))
                     }
                 }
-            }
+                } // vc63 action row
+            } // vc63 pill column
         }
     }
 }

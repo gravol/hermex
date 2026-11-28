@@ -303,3 +303,10 @@ Clone default branch now mirrors this exactly (120s RPC timeout for long command
 ANSI stripped; unknown commands stay client-side; WsClient gained RpcException(code)).
 QA on vc62 debug vs official: /context /insights /tools /stop /save /yolo /sherlock
 all render like official (line-for-line where comparable); unknown card intact.
+
+## vc63 — composer model chip (0.5.14-modelchip, 2026-11-28)
+Jeff: official shows model name+icon below the text being typed; clone didn't.
+Restructured composer pill to official two-row layout: text row on top, action
+row below = [+] + tappable model chip (sparkle + title-cased slug) + mic/send/stop.
+Chip tap opens ModelSheet. QA on test Pixel: typing state, chip→sheet, verified.
+Approx: provider glyph = purple sparkle (no provider icon assets in clone).
