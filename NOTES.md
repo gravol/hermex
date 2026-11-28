@@ -278,3 +278,16 @@ and it types". vc60: focusable=false on the slash card AND the attach-menu popup
 Compose rule (final): EVERY Popup rendered over the composer must set
 PopupProperties(focusable=false). adb keyevents cannot reproduce IME-focus theft
 (they bypass Gboard's composing path) — only real-device typing catches it.
+
+## vc61 — the REAL slash popup fix (0.5.12-slashscrim, 2026-11-28)
+vc59/vc60 (focusable=false) did NOT fix it. Root cause found by reproducing with
+phonedriver (on-device agent = real touches through Gboard; adb input text/keyevent
+bypasses Gboard and CANNOT reproduce this bug class):
+The full-screen outside-tap catcher Popup window covered the whole screen INCLUDING
+the keyboard area — every keystroke tap hit the catcher instead of Gboard, so the
+letter was lost AND the popup dismissed. One keystroke = one swallowed tap, forever.
+Fix: catcher deleted; the card popup itself uses onDismissRequest +
+PopupProperties(focusable=false, dismissOnClickOutside=true).
+QA via phonedriver: /u /us /ust all land first-press, matches update live
+(140->60->3), space closes, send works, unknown-card renders.
+LESSON: QA typing bugs with phonedriver, never adb input text.

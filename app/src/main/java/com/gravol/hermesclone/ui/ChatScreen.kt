@@ -1628,18 +1628,12 @@ private fun ChatComposer(
     }
     // vc52 popup lesson: PopupProperties has no onDismissRequest in this Compose —
     // back + outside-tap catcher close it.
-    // vc59 P1 fix (Jeff: "I hit a key the menu goes away then I hit the key again its
-    // type"): a focusable Popup STEALS focus from the composer, so the first keystroke
-    // after it opens went to the popup window instead of the TextField. focusable=false
-    // keeps the IME glued to the composer; the catcher Box still handles outside taps.
+    // vc61 P1 (Jeff, reproduced on vc60 with real Gboard taps): the full-screen
+    // catcher Popup window sat OVER the keyboard — every keystroke tap hit the
+    // catcher instead of Gboard, so the letter was lost AND the popup closed.
+    // The catcher is gone; the card popup itself now does dismissOnClickOutside.
     if (slashOpen) {
         BackHandler { slashDismissed = true }
-        androidx.compose.ui.window.Popup(
-            properties = androidx.compose.ui.window.PopupProperties(focusable = false),
-            alignment = Alignment.TopStart,
-        ) {
-            Box(Modifier.fillMaxSize().clickable { slashDismissed = true })
-        }
     }
     // replace-from semantics mirror desktop slash-input.ts applyCompletion
     fun applyCompletionTo(value: String, item: com.gravol.hermesclone.util.SlashItem): String {
@@ -1777,7 +1771,11 @@ private fun ChatComposer(
             // so the first keystroke after it opened/closed went nowhere. vc59 only fixed
             // the catcher Popup — every Popup over the composer must be focusable=false.
             androidx.compose.ui.window.Popup(
-                properties = androidx.compose.ui.window.PopupProperties(focusable = false),
+                onDismissRequest = { slashDismissed = true },
+                properties = androidx.compose.ui.window.PopupProperties(
+                    focusable = false,
+                    dismissOnClickOutside = true,
+                ),
                 alignment = Alignment.BottomStart,
                 offset = androidx.compose.ui.unit.IntOffset(26, -(barHPx + 8)),
             ) {
