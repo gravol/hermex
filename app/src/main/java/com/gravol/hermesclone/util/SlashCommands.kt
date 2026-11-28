@@ -116,4 +116,33 @@ object SlashCommands {
 
     fun unknownMarkdown(name: String): String =
         "```\nUnknown command /$name \u2014 nothing was sent.\nType /help for the full list.\n```"
+
+    /** Official /usage card (VERIFIED dump 2026-11-28, official 1.0.0-54):
+     *  "Session Token Usage" + box-drawing rule + label: value lines padded to col 30,
+     *  thousands-commaed, context as "used / max (pct%)". Data = session.usage RPC
+     *  (VERIFIED server shape _get_usage) + the roster row's message_count. */
+    fun usageMarkdown(usage: JsonObject?, model: String?, messageCount: Int?): String {
+        fun num(k: String) = ((usage?.get(k) as? JsonPrimitive)?.content?.toDoubleOrNull()
+            ?: 0.0).toLong().toString().reversed().chunked(3).joinToString(",").reversed()
+        fun line(label: String, value: String) =
+            label.padEnd(30) + value
+        val used = (usage?.get("context_used") as? JsonPrimitive)?.content?.toDoubleOrNull() ?: 0.0
+        val max = (usage?.get("context_max") as? JsonPrimitive)?.content?.toDoubleOrNull() ?: 0.0
+        val pct = (usage?.get("context_percent") as? JsonPrimitive)?.content?.toDoubleOrNull()
+            ?: if (max > 0) used / max * 100 else 0.0
+        val sb = StringBuilder("Session Token Usage\n").append("\u2500".repeat(40)).append("\n")
+        sb.appendLine(line("Model:", (usage?.get("model") as? JsonPrimitive)?.contentOrNull
+            ?.takeIf { it.isNotBlank() } ?: model ?: "unknown"))
+        listOf("Input tokens:" to "input", "Output tokens:" to "output",
+            "Reasoning tokens:" to "reasoning", "Prompt tokens:" to "prompt",
+            "Completion tokens:" to "completion", "Total tokens:" to "total",
+            "API calls:" to "calls").forEach { (label, k) ->
+            sb.appendLine(line(label, num(k)))
+        }
+        sb.appendLine(line("Current context:",
+            "${num("context_used")} / ${num("context_max")} (${pct.toInt()}%)"))
+        sb.appendLine(line("Messages:", (messageCount ?: 0).toString()))
+        sb.append(line("Compressions:", num("compressions")))
+        return "```\n${sb}\n```"
+    }
 }

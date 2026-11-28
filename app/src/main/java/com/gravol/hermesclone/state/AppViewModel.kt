@@ -1645,6 +1645,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             "model" -> appendRows(pill(), out(com.gravol.hermesclone.util.SlashCommands.modelMarkdown(chat.model, chat.provider)))
             "history" -> appendRows(pill(), out(com.gravol.hermesclone.util.SlashCommands.historyMarkdown(chat.messages, agentName)))
+            // vc58: /usage — official card from session.usage (VERIFIED official dump 2026-11-28)
+            "usage" -> viewModelScope.launch {
+                val short = chat.shortId
+                val usage = if (short != null && ws != null) runCatching {
+                    ws!!.rpc("session.usage", buildJsonObject {
+                        put("session_id", short)
+                        if (chat.profile.isNotBlank()) put("profile", chat.profile)
+                    }) as? JsonObject
+                }.getOrNull() else null
+                appendRows(pill(), out(com.gravol.hermesclone.util.SlashCommands
+                    .usageMarkdown(usage, chat.model, chat.row?.messageCount)))
+            }
             "help" -> viewModelScope.launch {
                 val cat = ensureSlashCatalog(chat.profile)
                 appendRows(pill(), out(if (cat != null)

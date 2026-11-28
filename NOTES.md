@@ -246,3 +246,12 @@ GAPS (v2 candidates):
 - Bare "/" browse count differs (clone 140 vs official 216) — official likely calls
   complete.slash with different params (session/profile) or merges catalog entries.
 - /help skills-section header text in official not pinned (clone renders "Skills").
+
+## vc58 — /usage (0.5.9-usage, 2026-11-28)
+Jeff spotted /usage falling to the unknown card. VERIFIED official (1.0.0-54) renders a
+"Session Token Usage" card client-side: box-drawing rule + Model/Input/Output/Reasoning/
+Prompt/Completion/Total/API calls/Current context (used / max (pct%))/Messages/Compressions,
+labels padded to col 30, thousands-commaed. Data = session.usage RPC (server _get_usage
+shape) + roster message_count. Clone now intercepts "usage" and renders the same card
+(line-for-line dump match on the penguin test session). Remaining catalog commands
+(/stop /retry /title /save /context /insights ...) still fall to the unknown card.
