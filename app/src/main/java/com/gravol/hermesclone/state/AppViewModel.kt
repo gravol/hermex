@@ -10,6 +10,7 @@ import com.gravol.hermesclone.model.ChatMsg
 import com.gravol.hermesclone.model.ClarifyQ
 import com.gravol.hermesclone.model.ModelProviderRow
 import com.gravol.hermesclone.model.ModelSheetState
+import com.gravol.hermesclone.model.PendingAttach
 import com.gravol.hermesclone.model.PendingSrq
 import com.gravol.hermesclone.model.ProfileInfo
 import com.gravol.hermesclone.model.ToolCard
@@ -115,6 +116,8 @@ data class ChatState(
     /** session.context_breakdown (VERIFIED live 2026-11-26), fetched when Session Settings opens */
     val context: com.gravol.hermesclone.model.ContextUsage? = null,
     val contextLoading: Boolean = false,
+    /** vc66: files staged via the + menu, rendered as chips above the composer */
+    val pendingAttachments: List<com.gravol.hermesclone.model.PendingAttach> = emptyList(),
 )
 
 data class UiState(
@@ -215,7 +218,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS) // WS: no read timeout
-        .pingInterval(0, TimeUnit.SECONDS)     // keepalive via gateway.ping RPC instead
+        // vc66: RPC heartbeat stays, but OkHttp WS-level pings every 30s keep the
+        // Tailscale/NAT path warm — VERIFIED 2026-11-28: idle clone ws died every
+        // 15-120s (server saw 1005 = TCP dropped, no close frame) and mid-pick
+        // attaches landed in the dead window.
+        .pingInterval(30, TimeUnit.SECONDS)
         .build()
 
     private val chatPrefsStore = app.getSharedPreferences("hm_chat", Application.MODE_PRIVATE)
@@ -1732,6 +1739,133 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      *  a direct prompt.submit mid-turn returns {status:"redirected"} — it collects the prompt in
      *  a client-side queue (official ChatQueuedPrompt) shown in a queue bar, flushes it when the
      *  turn settles, and offers "Steer current task" via session.steer -> {status:"queued"}. */
+    // ---- vc66: attachments (gateway RPCs VERIFIED 2026-11-28 in
+    // tui_gateway/methods_prompt.py: image.attach_bytes / pdf.attach / file.attach /
+    // image.detach). Images+PDFs queue server-side onto the session; non-image files
+    // come back as an @file: ref we append to the prompt text. ----
+
+    /** vc66: pickers can outlive the socket — force a fresh connect (beats the
+     *  reconnect loop's up-to-30s backoff) and wait for it, instead of failing in
+     *  the dead window. Chronic idle-ws churn (server sees 1005 every 15-120s) is a
+     *  separate known issue — see NOTES.md ws-churn. */
+    private suspend fun attachTarget(): Pair<WsClient, String>? {
+        if (ws?.isOpen != true) {
+            _state.value.activeGateway?.let { connect(it) }
+        }
+        var tries = 0
+        while (ws?.isOpen != true && tries < 60) { delay(500); tries++ }
+        val w = ws
+        if (w?.isOpen != true) {
+            _state.update { it.copy(chat = it.chat.copy(error = "not connected — try again")) }
+            return null
+        }
+        val short = _state.value.chat.shortId ?: run {
+            _state.update { it.copy(chat = it.chat.copy(error = "open a chat first to attach files")) }
+            return null
+        }
+        return w to short
+    }
+
+    fun attachImage(base64: String, filename: String) {
+        viewModelScope.launch {
+            val (w, short) = attachTarget() ?: return@launch
+            val profile = _state.value.chat.profile
+            runCatching {
+                w.rpc("image.attach_bytes", buildJsonObject {
+                    put("session_id", short); put("profile", profile)
+                    put("content_base64", base64); put("filename", filename)
+                })
+            }.onSuccess { res ->
+                val o = res as? JsonObject
+                _state.update { st -> st.copy(chat = st.chat.copy(
+                    error = null,
+                    pendingAttachments =
+                    st.chat.pendingAttachments + PendingAttach(
+                        id = "a${System.currentTimeMillis()}", label = filename, kind = "image",
+                        serverPath = o?.get("path")?.jsonPrimitive?.contentOrNull,
+                        sendText = o?.get("text")?.jsonPrimitive?.contentOrNull
+                            ?: "[User attached image: $filename]"))) }
+            }.onFailure { e ->
+                _state.update { it.copy(chat = it.chat.copy(error = "attach failed: ${e.message}")) }
+            }
+        }
+    }
+
+    fun attachPdf(base64: String, filename: String) {
+        viewModelScope.launch {
+            val (w, short) = attachTarget() ?: return@launch
+            val profile = _state.value.chat.profile
+            runCatching {
+                w.rpc("pdf.attach", buildJsonObject {
+                    put("session_id", short); put("profile", profile)
+                    put("content_base64", base64); put("filename", filename)
+                })
+            }.onSuccess { res ->
+                val o = res as? JsonObject
+                // pages are queued server-side as images; detach the first page path
+                // is not per-file — keep the chip client-side only (sendText carries it)
+                _state.update { st -> st.copy(chat = st.chat.copy(
+                    error = null,
+                    pendingAttachments =
+                    st.chat.pendingAttachments + PendingAttach(
+                        id = "a${System.currentTimeMillis()}", label = filename, kind = "pdf",
+                        serverPath = null,
+                        sendText = o?.get("text")?.jsonPrimitive?.contentOrNull
+                            ?: "[User attached PDF: $filename]"))) }
+            }.onFailure { e ->
+                _state.update { it.copy(chat = it.chat.copy(error = "attach failed: ${e.message}")) }
+            }
+        }
+    }
+
+    fun attachFile(dataUrl: String, name: String) {
+        viewModelScope.launch {
+            val (w, short) = attachTarget() ?: return@launch
+            val profile = _state.value.chat.profile
+            runCatching {
+                w.rpc("file.attach", buildJsonObject {
+                    put("session_id", short); put("profile", profile)
+                    put("data_url", dataUrl); put("name", name)
+                })
+            }.onSuccess { res ->
+                val o = res as? JsonObject
+                _state.update { st -> st.copy(chat = st.chat.copy(
+                    error = null,
+                    pendingAttachments =
+                    st.chat.pendingAttachments + PendingAttach(
+                        id = "a${System.currentTimeMillis()}",
+                        label = o?.get("name")?.jsonPrimitive?.contentOrNull ?: name,
+                        kind = "file", serverPath = null,
+                        sendText = o?.get("ref_text")?.jsonPrimitive?.contentOrNull
+                            ?: "@file:$name"))) }
+            }.onFailure { e ->
+                _state.update { it.copy(chat = it.chat.copy(error = "attach failed: ${e.message}")) }
+            }
+        }
+    }
+
+    fun detachAttachment(a: PendingAttach) {
+        _state.update { st -> st.copy(chat = st.chat.copy(
+            pendingAttachments = st.chat.pendingAttachments.filter { it.id != a.id })) }
+        if (a.serverPath != null) {
+            val w = ws ?: return
+            val short = _state.value.chat.shortId ?: return
+            val profile = _state.value.chat.profile
+            viewModelScope.launch {
+                runCatching {
+                    w.rpc("image.detach", buildJsonObject {
+                        put("session_id", short); put("profile", profile)
+                        put("path", a.serverPath)
+                    })
+                }
+            }
+        }
+    }
+
+    fun clearPendingAttachments() {
+        _state.update { st -> st.copy(chat = st.chat.copy(pendingAttachments = emptyList())) }
+    }
+
     fun sendPrompt(
         text: String,
         truncateBeforeRowId: Long? = null,

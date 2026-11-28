@@ -144,11 +144,15 @@ class WsClient(
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                // vc66: a closed socket must not keep isOpen true — the stale flag let
+                // callers race straight into send() failures ("websocket not open").
+                if (socket === webSocket) socket = null
                 failAll("closed $code")
                 onClosed?.invoke(code, reason)
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (socket === webSocket) socket = null  // vc66: same as onClosed
                 if (!opened.isCompleted) opened.completeExceptionally(t)
                 failAll(t.message ?: "ws failure")
                 onClosed?.invoke(-1, t.message ?: "websocket failure")

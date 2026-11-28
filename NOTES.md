@@ -321,3 +321,19 @@ Jeff reversed vc64: + and send INSIDE the type box is the cleaner look — just 
 hugging the edges. Final composer: single pill, text row top; action row inside =
 [+] (6dp from edge, 6dp gap to chip) · model chip · mic/send/stop (6dp from edge).
 QA'd on test Pixel — gaps clean both sides. THIS is the settled composer design.
+
+## vc66 — + menu wired (0.5.17-attach, 2026-11-28)
+Camera/Scan Document → TakePicture+FileProvider → image.attach_bytes
+Photo Library → PickVisualMedia → image.attach_bytes
+Files → OpenDocument: image→image.attach_bytes, .pdf→pdf.attach, else→file.attach (@file: ref)
+Drawing/Voice Message → "coming soon" toast (canvas + STT not ported).
+Staged chips above composer; X = image.detach. Submit appends sendText/ref_text.
+Gateway RPCs VERIFIED live: image described red/blue test png; txt → "platypus";
+estimate_75.pdf → correct O&H #75 summary (pdftoppm: installed poppler-utils on
+gateway host — system change, flagged to Jeff).
+WS FIXES (real bugs found in QA):
+1. WsClient.isOpen stayed TRUE after socket close (socket never nulled in
+   onClosed/onFailure) → callers raced into send failures. Now nulled.
+2. pingInterval 0→30s OkHttp WS pings (idle phone ws died every 15-120s, server
+   saw 1005 = TCP drop over Tailscale; churn predates vc66, root cause open).
+3. attachTarget forces fresh connect + waits 30s (beats reconnect backoff).

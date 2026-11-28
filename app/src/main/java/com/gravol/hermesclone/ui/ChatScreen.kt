@@ -68,6 +68,15 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
+import android.net.Uri
+import android.util.Base64
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.FileProvider
+import com.gravol.hermesclone.model.PendingAttach
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.ChevronRight
@@ -1605,6 +1614,64 @@ private fun ChatComposer(
     var text by remember { mutableStateOf("") }
     var barHPx by remember { mutableIntStateOf(0) }
     var barWPx by remember { mutableIntStateOf(0) }
+    // ---- vc66: + menu pickers (gateway image.attach_bytes / pdf.attach / file.attach) ----
+    val ctx = LocalContext.current
+    val chatUi by vm.state.collectAsStateWithLifecycle()
+    val pendAttach = chatUi.chat.pendingAttachments
+    var camFile by remember { mutableStateOf<java.io.File?>(null) }
+    fun readUriB64(uri: Uri): String? = runCatching {
+        ctx.contentResolver.openInputStream(uri)?.use { Base64.encodeToString(it.readBytes(), Base64.NO_WRAP) }
+    }.getOrNull()
+    fun displayName(uri: Uri): String = runCatching {
+        ctx.contentResolver.query(uri, null, null, null, null)?.use { c ->
+            val i = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+            if (i >= 0 && c.moveToFirst()) c.getString(i) else uri.lastPathSegment ?: "file"
+        } ?: (uri.lastPathSegment ?: "file")
+    }.getOrElse { uri.lastPathSegment ?: "file" }
+    fun launchCamera(launcher: androidx.activity.result.ActivityResultLauncher<Uri>) {
+        val f = java.io.File.createTempFile("hermex_", ".jpg", ctx.cacheDir)
+        camFile = f
+        launcher.launch(FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", f))
+    }
+    val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val f = camFile
+        if (ok && f != null && f.exists()) {
+            runCatching { Base64.encodeToString(f.readBytes(), Base64.NO_WRAP) }
+                .onSuccess { vm.attachImage(it, f.name) }
+                .onFailure { Toast.makeText(ctx, "could not read photo", Toast.LENGTH_SHORT).show() }
+        }
+    }
+    val scanLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val f = camFile
+        if (ok && f != null && f.exists()) {
+            runCatching { Base64.encodeToString(f.readBytes(), Base64.NO_WRAP) }
+                .onSuccess { vm.attachImage(it, "scan-${f.name}") }
+                .onFailure { Toast.makeText(ctx, "could not read photo", Toast.LENGTH_SHORT).show() }
+        }
+    }
+    val photoLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            val b = readUriB64(uri)
+            if (b != null) vm.attachImage(b, displayName(uri))
+            else Toast.makeText(ctx, "could not read image", Toast.LENGTH_SHORT).show()
+        }
+    }
+    val fileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val name = displayName(uri)
+            val b = readUriB64(uri)
+            when {
+                b == null -> Toast.makeText(ctx, "could not read file", Toast.LENGTH_SHORT).show()
+                name.substringAfterLast('.', "").lowercase() in
+                    listOf("jpg", "jpeg", "png", "gif", "bmp", "webp") -> vm.attachImage(b, name)
+                name.lowercase().endsWith(".pdf") -> vm.attachPdf(b, name)
+                else -> {
+                    val mime = ctx.contentResolver.getType(uri) ?: "application/octet-stream"
+                    vm.attachFile("data:$mime;base64,$b", name)
+                }
+            }
+        }
+    }
     // ---- vc57 slash autocomplete (official parity: VERIFIED on official 1.0.0-54 —
     // "N matches" card floats above the composer; rows = icon, blue /name, gray desc,
     // category badge; data is the complete.slash RPC verbatim) ----
@@ -1661,7 +1728,7 @@ private fun ChatComposer(
     }
     fun submitCurrent() {
         val t = text.trim()
-        if (t.isEmpty()) return
+        if (t.isEmpty() && vm.state.value.chat.pendingAttachments.isEmpty()) return
         if (slashOpen) {
             val top = slashItems.first()
             val next = applyCompletionTo(text, top)
@@ -1675,7 +1742,15 @@ private fun ChatComposer(
                 slashDismissed = true; return
             }
         }
-        vm.sendPrompt(t)
+        // vc66: staged attachments ride along — images/PDFs are already queued
+        // server-side (their sendText is the gateway's "[User attached ...]" line);
+        // files contribute their @file: ref. Chips clear on submit.
+        val pend = vm.state.value.chat.pendingAttachments
+        val finalText = (listOf(t) + pend.map { it.sendText })
+            .filter { it.isNotBlank() }.joinToString("\n")
+        if (finalText.isBlank()) return
+        vm.sendPrompt(finalText)
+        vm.clearPendingAttachments()
         text = ""
         slashItems = emptyList()
     }
@@ -1759,7 +1834,21 @@ private fun ChatComposer(
                         Row(
                             Modifier.fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
-                                .clickable { onAttachMenu(false) }
+                                .clickable {
+                                    onAttachMenu(false)
+                                    when (label) {
+                                        "Camera" -> launchCamera(cameraLauncher)
+                                        "Scan Document" -> launchCamera(scanLauncher)
+                                        "Photo Library" -> photoLauncher.launch(
+                                            PickVisualMediaRequest(
+                                                ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                        "Files" -> fileLauncher.launch(arrayOf("*/*"))
+                                        // Drawing canvas + voice recorder/transcription are
+                                        // not ported yet — honest notice, not a dead row.
+                                        else -> Toast.makeText(ctx,
+                                            "$label coming soon", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
                                 .padding(horizontal = 14.dp, vertical = 13.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -1895,6 +1984,33 @@ private fun ChatComposer(
                 }
                 Text(if (secs >= 60) "${secs / 60}m %02ds".format(secs % 60) else "${secs}s",
                     color = HmTextMuted, fontSize = 13.sp)
+            }
+        }
+        // vc66: staged-attachment chips above the bubble (X = image.detach / drop)
+        if (pendAttach.isNotEmpty()) {
+            Row(
+                Modifier.padding(start = 6.dp, bottom = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                pendAttach.forEach { a ->
+                    Row(
+                        Modifier.clip(RoundedCornerShape(14.dp)).background(HmSurface)
+                            .padding(start = 10.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(a.label, fontSize = 12.sp, color = HmTextMuted, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 150.dp))
+                        Box(
+                            Modifier.size(20.dp).clip(CircleShape)
+                                .clickable { vm.detachAttachment(a) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Filled.Close, contentDescription = "Remove ${a.label}",
+                                tint = HmTextMuted, modifier = Modifier.size(14.dp))
+                        }
+                    }
+                }
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
