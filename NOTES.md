@@ -393,3 +393,11 @@ AND gateway/session_voice_transcribe.py wired into AuthorityConnection.handlers(
 (canonical WS route the clone uses). E2E VERIFIED: exact transcript over the wire;
 on-device round trip verified via "Didn't catch that" toast (speaker->mic loopback too
 quiet for whisper — transcript->composer path is the same code the toast path uses).
+
+## vc71 Debug screen (2026-11-28)
+Settings>Advanced>Debug: checkbox sections -> one .txt via SAF CreateDocument.
+Rings in util/DebugLog.kt (WS/RPC/DICT/APP, cap 2000; token deltas aggregated).
+Crash handler in AppViewModel.init -> files/crash. PITFALL: AndroidViewModel
+constructor param `app` is NOT visible in methods — use getApplication<Application>().
+PITFALL2: gateways pref = one JSON blob; key-based masking missed the password
+FIELD inside it — mask with regex on the value. Verified on-device: *** only.

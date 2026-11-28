@@ -21,8 +21,10 @@ import com.gravol.hermesclone.model.SavedGateway
 import com.gravol.hermesclone.model.SessionRow
 import com.gravol.hermesclone.net.GatewayClient
 import com.gravol.hermesclone.net.WsClient
+import com.gravol.hermesclone.util.DebugLog
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import java.io.File
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -402,6 +404,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     init {
+        // vc71: crash capture — full stacktraces survive force-close so a crash the
+        // user can't reproduce is still exportable from the Debug screen.
+        runCatching {
+            val crashDir = File(app.filesDir, "crash").apply { mkdirs() }
+            val prev = Thread.getDefaultUncaughtExceptionHandler()
+            Thread.setDefaultUncaughtExceptionHandler { t, e ->
+                runCatching {
+                    File(crashDir, "crash-${System.currentTimeMillis()}.txt")
+                        .writeText("thread=${t.name}\n${e.stackTraceToString()}")
+                }
+                prev?.uncaughtException(t, e)
+            }
+        }
         _state.update { it.copy(gateways = loadGateways()) }
         loadPins()
         loadFilters()
@@ -605,9 +620,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val subprotocols = "${WsClient.SUBPROTOCOL_BASE}, ${WsClient.SUBPROTOCOL_TICKET_PREFIX}$sig"
         val w = WsClient(http, url, subprotocols)
         ws = w
+        com.gravol.hermesclone.util.DebugLog.log(
+            com.gravol.hermesclone.util.DebugLog.APP, "opening ws ${c.baseUrl}/api/ws")
         w.onEvent = { type, sessionId, payload, seq -> handleEvent(type, sessionId, payload, seq) }
         w.onServerRequest = { id, method, params -> handleServerRequest(w, id, method, params) }
-        w.onClosed = { _, _ ->
+        w.onClosed = { code, reason ->
+            com.gravol.hermesclone.util.DebugLog.log(
+                com.gravol.hermesclone.util.DebugLog.APP, "ws closed code=$code reason=$reason")
             if (!manualDisconnect) {
                 _state.update { it.copy(phase = ConnPhase.RECONNECTING, statusText = "Reconnecting…") }
                 scheduleReconnect(c, gw)
@@ -1882,19 +1901,136 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     @Volatile private var dictationStop = false
     @Volatile private var dictationCancel = false
 
+    // ── vc71: Debug screen report builder ─────────────────────────────────────
+    /** Build the plain-text debug export. Sections = chosen keys; safe to share —
+     *  gateway passwords masked, no raw payloads, no audio. */
+    fun debugReport(sections: Set<String>): String = buildString {
+        val ctx = getApplication<Application>()
+        val pkg = runCatching {
+            ctx.packageManager.getPackageInfo(ctx.packageName, 0)
+        }.getOrNull()
+        appendLine("Hermex4 debug report — ${java.util.Date()}")
+        appendLine("app ${pkg?.versionName ?: "?"} (${pkg?.longVersionCode ?: 0}) · " +
+            "android ${android.os.Build.VERSION.SDK_INT} · ${android.os.Build.MODEL}")
+        appendLine()
+        for (key in sections.sorted()) {
+            appendLine("===== ${key.uppercase()} =====")
+            appendLine(sectionBody(key))
+            appendLine()
+        }
+    }.trimEnd() + "\n"
+
+    private fun sectionBody(key: String): String = when (key) {
+        "state" -> runCatching {
+            val st = _state.value
+            buildString {
+                appendLine("phase=${st.phase} status='${st.statusText}' error=${st.error}")
+                appendLine("gateway=${st.activeGateway?.baseUrl ?: "-"} user=${st.activeGateway?.username ?: "-"}")
+                appendLine("profiles=${st.profiles.map { it.name }}")
+                appendLine("working=${st.working.sorted()}")
+                appendLine("workingSince=${st.workingSince.entries.joinToString { "${it.key}+${(System.currentTimeMillis() - it.value) / 1000}s" }}")
+                appendLine("selectedProfile=${st.selectedProfile} query='${st.query}'")
+                appendLine("groups=" + st.groups.entries.joinToString { "${it.key}:${it.value.sessions.size}rows" })
+                appendLine("chat=${st.chat.longId ?: st.chat.shortId ?: "-"} model=${st.chat.model} provider=${st.chat.provider} msgs=${st.chat.messages.size} streaming=${st.chat.streaming != null}")
+                appendLine("dictation phase=${st.dictationPhase} secs=${st.dictationSeconds} pending=${st.pendingDictation?.length ?: 0}chars")
+                appendLine("pendingSrqs=${st.pendingSrqs.size} pinned=${st.pinnedIds.size} archived=${st.archived.size}")
+                appendLine("sourceCounts=${st.sourceCounts}")
+                appendLine("ws.isOpen=${ws?.isOpen}")
+            }
+        }.getOrElse { "FAILED: $it" }
+        "ws" -> DebugLog.dump(DebugLog.WS)
+        "rpc" -> DebugLog.dump(DebugLog.RPC)
+        "dictation" -> DebugLog.dump(DebugLog.DICT)
+        "app" -> DebugLog.dump(DebugLog.APP)
+        "sessions" -> runCatching {
+            _state.value.groups.values.flatMap { it.sessions }
+                .distinctBy { it.id }
+                .joinToString("\n") { "${it.profile}/${it.id.take(12)} pinned=${it.serverPinned} " +
+                    "archived=${it.archived} msgs=${it.messageCount ?: "-"} '${it.title.take(60)}'" }
+                .ifBlank { "(no rows loaded)" }
+        }.getOrElse { "FAILED: $it" }
+        "settings" -> runCatching {
+            val pwRe = Regex("(\"password\"\\s*:\\s*)\"[^\"]*\"")
+            buildString {
+                for ((name, p) in listOf(
+                    "hm_local" to localPrefs, "hm_chat" to chatPrefsStore, "gateways" to prefs,
+                )) {
+                    appendLine("[$name]")
+                    p.all.entries.sortedBy { it.key.toString() }.forEach {
+                        var v = it.value.toString()
+                        if (name == "gateways") {
+                            // the whole entry is one JSON blob — mask the password FIELD
+                            v = v.replace(pwRe, "$1\"***\"")
+                            if (it.key.toString().contains("password", true)) v = "***"
+                        }
+                        appendLine("  ${it.key} = $v")
+                    }
+                }
+            }
+        }.getOrElse { "FAILED: $it" }
+        "gateways" -> runCatching {
+            _state.value.gateways.joinToString("\n") {
+                "${it.id} ${it.baseUrl} user=${it.username} password=${if (it.password.isNotEmpty()) "***" else "(empty)"}"
+            }.ifBlank { "(none saved)" }
+        }.getOrElse { "FAILED: $it" }
+        "logcat" -> runCatching {
+            val p = Runtime.getRuntime().exec(
+                arrayOf("logcat", "-d", "-v", "time", "--pid=${android.os.Process.myPid()}"))
+            p.inputStream.bufferedReader().readText().takeLast(400_000)
+        }.getOrElse { "FAILED: $it" }
+        "crashes" -> runCatching {
+            val dir = File(getApplication<Application>().filesDir, "crash")
+            dir.listFiles()?.sortedByDescending { it.name }
+                ?.joinToString("\n\n") { "----- ${it.name} -----\n${it.readText()}" }
+                ?.ifBlank { "(none)" } ?: "(none)"
+        }.getOrElse { "FAILED: $it" }
+        else -> "(unknown section)"
+    }
+
+    fun clearDebugLogs() {
+        DebugLog.clear()
+        runCatching { File(getApplication<Application>().filesDir, "crash")
+            .listFiles()?.forEach { it.delete() } }
+    }
+
+    /** Line counts per ring section for the Debug screen (−1 = not a ring). */
+    fun debugLineCount(key: String): Int = when (key) {
+        "ws" -> DebugLog.size(DebugLog.WS)
+        "rpc" -> DebugLog.size(DebugLog.RPC)
+        "dictation" -> DebugLog.size(DebugLog.DICT)
+        "app" -> DebugLog.size(DebugLog.APP)
+        else -> -1
+    }
+
+    val appContext: android.content.Context get() = getApplication()
+
     fun startDictation() {
-        if (_state.value.dictationPhase != DictationPhase.IDLE) return
+        if (_state.value.dictationPhase != DictationPhase.IDLE) {
+            com.gravol.hermesclone.util.DebugLog.log(
+                com.gravol.hermesclone.util.DebugLog.DICT, "start ignored (phase != IDLE)")
+            return
+        }
         if (ws?.isOpen != true) {
+            com.gravol.hermesclone.util.DebugLog.log(
+                com.gravol.hermesclone.util.DebugLog.DICT, "start refused: ws closed")
             _state.update { it.copy(toast = "not connected — can't dictate") }
             autoClearToast(); return
         }
+        com.gravol.hermesclone.util.DebugLog.log(
+            com.gravol.hermesclone.util.DebugLog.DICT, "start: recording begin")
         dictationStop = false; dictationCancel = false
         viewModelScope.launch {
             val wav = runCatching { recordWavPcm16() }
                 .onFailure {
+                    com.gravol.hermesclone.util.DebugLog.log(
+                        com.gravol.hermesclone.util.DebugLog.DICT,
+                        "record FAILED: ${it::class.simpleName}: ${it.message}")
                     _state.update { it.copy(dictationPhase = DictationPhase.IDLE, dictationSeconds = 0) }
                     _state.update { it.copy(toast = "mic unavailable") }; autoClearToast()
                 }.getOrNull() ?: return@launch
+            com.gravol.hermesclone.util.DebugLog.log(
+                com.gravol.hermesclone.util.DebugLog.DICT,
+                "recorded ${wav.size}B (${_state.value.dictationSeconds}s) cancel=$dictationCancel")
             if (dictationCancel || wav.size <= 44) {
                 _state.update { it.copy(dictationPhase = DictationPhase.IDLE, dictationSeconds = 0) }
                 return@launch
@@ -1911,6 +2047,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             result.onSuccess { res ->
                 val transcript = (res as? JsonObject)
                     ?.get("transcript")?.jsonPrimitive?.contentOrNull.orEmpty()
+                com.gravol.hermesclone.util.DebugLog.log(
+                    com.gravol.hermesclone.util.DebugLog.DICT,
+                    "transcribe ok: ${transcript.length} chars ${res}")
                 if (transcript.isNotBlank()) {
                     _state.update { it.copy(pendingDictation = transcript) }
                 } else {
@@ -1918,6 +2057,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     autoClearToast()
                 }
             }.onFailure {
+                com.gravol.hermesclone.util.DebugLog.log(
+                    com.gravol.hermesclone.util.DebugLog.DICT,
+                    "transcribe FAILED: ${it::class.simpleName}: ${it.message}")
                 _state.update { it.copy(toast = "Transcription failed") }; autoClearToast()
             }
         }

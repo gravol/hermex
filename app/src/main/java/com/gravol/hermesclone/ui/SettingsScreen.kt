@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.outlined.ArrowForwardIos
 import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Lock
@@ -68,7 +69,7 @@ import com.gravol.hermesclone.state.AppViewModel
  * Sub-rows open their own screens (Look & Feel / Chat / Notifications / Security /
  * Agents) — vc52 render-only ports in SettingsSubScreens.kt.
  */
-private enum class SettingsPage { MAIN, LOOK_FEEL, CHAT, NOTIFICATIONS, SECURITY, AGENTS }
+private enum class SettingsPage { MAIN, LOOK_FEEL, CHAT, NOTIFICATIONS, SECURITY, AGENTS, DEBUG }
 
 @Composable
 fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit, onOpenGateways: () -> Unit) {
@@ -83,6 +84,7 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit, onOpenGateways: () -> U
         SettingsPage.NOTIFICATIONS -> NotificationsSettingsScreen(vm, onBack = { page = SettingsPage.MAIN })
         SettingsPage.SECURITY -> SecuritySettingsScreen(vm, onBack = { page = SettingsPage.MAIN })
         SettingsPage.AGENTS -> AgentsScreen(vm, onBack = { page = SettingsPage.MAIN })
+        SettingsPage.DEBUG -> DebugScreen(vm, onBack = { page = SettingsPage.MAIN })
         SettingsPage.MAIN -> Unit
     }
     if (page != SettingsPage.MAIN) return
@@ -174,6 +176,10 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit, onOpenGateways: () -> U
                 if (advancedOpen) {
                     SettingDivider()
                     SettingRow(Icons.Outlined.Bolt, "Caching", "On")
+                    SettingDivider()
+                    SettingRow(Icons.Outlined.BugReport, "Debug", null) {
+                        page = SettingsPage.DEBUG
+                    }
                 }
             }
 
