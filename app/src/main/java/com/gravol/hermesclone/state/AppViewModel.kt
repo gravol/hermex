@@ -1784,7 +1784,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         id = "a${System.currentTimeMillis()}", label = filename, kind = "image",
                         serverPath = o?.get("path")?.jsonPrimitive?.contentOrNull,
                         sendText = o?.get("text")?.jsonPrimitive?.contentOrNull
-                            ?: "[User attached image: $filename]"))) }
+                            ?: "[User attached image: $filename]",
+                        // vc67: keep the bytes for the chip thumbnail (client-side only)
+                        thumbBytes = runCatching {
+                            android.util.Base64.decode(base64, android.util.Base64.NO_WRAP)
+                        }.getOrNull()))) }
             }.onFailure { e ->
                 _state.update { it.copy(chat = it.chat.copy(error = "attach failed: ${e.message}")) }
             }

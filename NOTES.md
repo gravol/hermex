@@ -337,3 +337,9 @@ WS FIXES (real bugs found in QA):
 2. pingInterval 0→30s OkHttp WS pings (idle phone ws died every 15-120s, server
    saw 1005 = TCP drop over Tailscale; churn predates vc66, root cause open).
 3. attachTarget forces fresh connect + waits 30s (beats reconnect backoff).
+
+## vc67 — image chips show thumbnails (0.5.18-thumb, 2026-11-28)
+Jeff: image chip was name-only; wants mini pic + X top-right. PendingAttach now
+carries thumbBytes (client-side copy of the picked image); chip renders a 46dp
+rounded crop thumbnail with dark X badge top-right; pdf/file keep name chips.
+Downsampled to ~300px at decode. QA'd on test Pixel with real photo; X removes.

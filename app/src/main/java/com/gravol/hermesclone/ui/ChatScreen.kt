@@ -69,7 +69,11 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
 import android.net.Uri
+import android.graphics.BitmapFactory
 import android.util.Base64
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -1231,6 +1235,18 @@ private fun isTableSep(line: String): Boolean =
     line.startsWith("|") && line.endsWith("|") &&
         line.trim('|').split('|').all { it.trim().matches(Regex(":?-{2,}:?")) }
 
+/** vc67: downsample attachment bytes to ~300px for the composer chip thumbnail. */
+private fun decodeThumbBitmap(bytes: ByteArray): androidx.compose.ui.graphics.ImageBitmap? =
+    runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        var sample = 1
+        while (bounds.outWidth / sample > 300 || bounds.outHeight / sample > 300) sample *= 2
+        BitmapFactory.decodeByteArray(
+            bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample },
+        ).asImageBitmap()
+    }.getOrNull()
+
 private fun splitTableRow(line: String): List<String> =
     line.trim().trim('|').split('|').map { it.trim() }
 
@@ -1986,13 +2002,42 @@ private fun ChatComposer(
                     color = HmTextMuted, fontSize = 13.sp)
             }
         }
-        // vc66: staged-attachment chips above the bubble (X = image.detach / drop)
+        // vc66/67: staged attachments above the bubble — images show a mini preview
+        // with an X badge top-right (Jeff), pdf/file keep the name chip
         if (pendAttach.isNotEmpty()) {
             Row(
                 Modifier.padding(start = 6.dp, bottom = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 pendAttach.forEach { a ->
+                    val thumb = if (a.kind == "image") a.thumbBytes else null
+                    if (thumb != null) {
+                        val bmp = remember(a.id) { decodeThumbBitmap(thumb) }
+                        if (bmp != null) {
+                            Box(Modifier.padding(end = 3.dp, top = 3.dp)) {
+                                Box(
+                                    Modifier.size(46.dp).clip(RoundedCornerShape(10.dp))
+                                        .background(HmSurface),
+                                ) {
+                                    Image(bmp, contentDescription = a.label,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize())
+                                }
+                                Box(
+                                    Modifier.size(18.dp).clip(CircleShape)
+                                        .background(Color(0xB3000000))
+                                        .align(Alignment.TopEnd)
+                                        .clickable { vm.detachAttachment(a) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(Icons.Filled.Close,
+                                        contentDescription = "Remove ${a.label}",
+                                        tint = Color.White, modifier = Modifier.size(12.dp))
+                                }
+                            }
+                            return@forEach
+                        }
+                    }
                     Row(
                         Modifier.clip(RoundedCornerShape(14.dp)).background(HmSurface)
                             .padding(start = 10.dp, end = 4.dp, top = 5.dp, bottom = 5.dp),

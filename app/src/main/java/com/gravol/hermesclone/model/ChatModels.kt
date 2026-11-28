@@ -44,13 +44,16 @@ data class QueuedPrompt(
 )
 
 /** vc66: staged attachment shown as a chip above the composer. kind=image|pdf|file;
- *  serverPath lets image/pdf chips call image.detach; file chips are client-side only. */
+ *  serverPath lets image/pdf chips call image.detach; file chips are client-side only.
+ *  vc67: thumbBytes = the picked image bytes (downsampled at render) so image chips
+ *  show a mini preview instead of a filename. */
 data class PendingAttach(
     val id: String,
     val label: String,
     val kind: String,
     val serverPath: String? = null,
     val sendText: String,
+    val thumbBytes: ByteArray? = null,
 )
 
 /** session.context_breakdown result (VERIFIED live 2026-11-26 against the real gateway). */
