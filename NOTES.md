@@ -356,3 +356,16 @@ Fixes: (1) while any row claims working, reconcile against session.active_list
 (server truth) every 45s — also clears the OPEN chat's spinner from the same pass;
 (2) refreshAll while DISCONNECTED now clears live state instead of no-op.
 QA: fresh start + real turn — timer shows only on the genuinely-running session.
+
+## vc69 — composer dictation (0.5.20-dictation, 2026-11-28)
+Official mic = Android SpeechRecognizer ("Start dictation") — DEAD on GrapheneOS
+(VERIFIED: official app's own mic fails with "no selected voice recognition service",
+permission dialog grants then recognizer errors silently). Clone instead: AudioRecord
+16kHz mono PCM16 -> WAV -> new gateway RPC voice.transcribe (base64, 12MB cap) ->
+tools.voice_mode.transcribe_recording (faster-whisper medium, VERIFIED round-trip:
+piper-synthesized sentence transcribed exactly). Client: mic -> permission -> red
+stop circle + "Listening… Ns" (tap=stop&transcribe, long-press=discard) -> spinner
+-> transcript APPENDED to composer draft. 120s cap. Server: methods_voice.py +
+contract + _LONG_HANDLERS + regenerated contract artifacts.
+GATEWAY RESTART REQUIRED for voice.transcribe (systemd user service; `hermes gateway
+restart` kills the in-flight turn — schedule detached with delay).

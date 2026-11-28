@@ -2,6 +2,9 @@ package com.gravol.hermesclone.state
 
 import android.app.Application
 import android.graphics.BitmapFactory
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.AndroidViewModel
@@ -48,6 +51,7 @@ import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
 enum class ConnPhase { DISCONNECTED, CONNECTING, LIVE, RECONNECTING }
+enum class DictationPhase { IDLE, RECORDING, TRANSCRIBING }
 
 data class ProfileGroup(
     val profile: String,
@@ -156,6 +160,10 @@ data class UiState(
     val artifactsNote: String? = null, // honest banner (All Files not ported yet)
     val renameTarget: Pair<SessionRow, String>? = null, // row to profile
     val toast: String? = null,
+    // vc69: composer dictation (record locally -> gateway voice.transcribe)
+    val dictationPhase: DictationPhase = DictationPhase.IDLE,
+    val dictationSeconds: Int = 0,
+    val pendingDictation: String? = null, // one-shot transcript handed to the composer
     val deleteDialog: Boolean = false,
     // phase 8: filter menu (options transcribed from official 2026-11-24)
     val filterView: Int = 0,        // 0 by agent, 1 by project, 2 sessions only, 3 agents only
@@ -1779,6 +1787,102 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      *  a direct prompt.submit mid-turn returns {status:"redirected"} — it collects the prompt in
      *  a client-side queue (official ChatQueuedPrompt) shown in a queue bar, flushes it when the
      *  turn settles, and offers "Steer current task" via session.steer -> {status:"queued"}. */
+    // ---- vc69: composer dictation. VERIFIED 2026-11-28: Android SpeechRecognizer is
+    // dead on GrapheneOS ("no selected voice recognition service" — the official app's
+    // own mic fails there too), so we record 16 kHz mono PCM locally and transcribe on
+    // the gateway via voice.transcribe (faster-whisper medium; piper->whisper
+    // round-trip returned the exact sentence). ----
+
+    @Volatile private var dictationStop = false
+    @Volatile private var dictationCancel = false
+
+    fun startDictation() {
+        if (_state.value.dictationPhase != DictationPhase.IDLE) return
+        if (ws?.isOpen != true) {
+            _state.update { it.copy(toast = "not connected — can't dictate") }
+            autoClearToast(); return
+        }
+        dictationStop = false; dictationCancel = false
+        viewModelScope.launch {
+            val wav = runCatching { recordWavPcm16() }
+                .onFailure {
+                    _state.update { it.copy(dictationPhase = DictationPhase.IDLE, dictationSeconds = 0) }
+                    _state.update { it.copy(toast = "mic unavailable") }; autoClearToast()
+                }.getOrNull() ?: return@launch
+            if (dictationCancel || wav.size <= 44) {
+                _state.update { it.copy(dictationPhase = DictationPhase.IDLE, dictationSeconds = 0) }
+                return@launch
+            }
+            _state.update { it.copy(dictationPhase = DictationPhase.TRANSCRIBING) }
+            val w = ws
+            val result = if (w?.isOpen == true) runCatching {
+                w.rpc("voice.transcribe", buildJsonObject {
+                    put("audio_base64", android.util.Base64.encodeToString(wav, android.util.Base64.NO_WRAP))
+                    put("format", "wav")
+                }, timeoutMs = 60_000)
+            } else Result.failure<JsonElement>(IllegalStateException("offline"))
+            _state.update { it.copy(dictationPhase = DictationPhase.IDLE, dictationSeconds = 0) }
+            result.onSuccess { res ->
+                val transcript = (res as? JsonObject)
+                    ?.get("transcript")?.jsonPrimitive?.contentOrNull.orEmpty()
+                if (transcript.isNotBlank()) {
+                    _state.update { it.copy(pendingDictation = transcript) }
+                } else {
+                    _state.update { it.copy(toast = "Didn't catch that — try again") }
+                    autoClearToast()
+                }
+            }.onFailure {
+                _state.update { it.copy(toast = "Transcription failed") }; autoClearToast()
+            }
+        }
+    }
+
+    /** Tap stop: finish the capture and transcribe it. */
+    fun stopDictation() { dictationStop = true }
+
+    /** Long-press / cancel: discard the capture, no round trip. */
+    fun cancelDictation() { dictationCancel = true; dictationStop = true }
+
+    fun consumePendingDictation() { _state.update { it.copy(pendingDictation = null) } }
+
+    private suspend fun recordWavPcm16(): ByteArray = withContext(Dispatchers.IO) {
+        val rate = 16000
+        val minBuf = AudioRecord.getMinBufferSize(
+            rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        require(minBuf > 0) { "no audio input" }
+        val rec = AudioRecord(MediaRecorder.AudioSource.MIC, rate, AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT, minBuf * 4)
+        try {
+            check(rec.state != 0) { "mic init failed" }  // 0 = RECORDSTATE_UNINITIALIZED
+            val out = java.io.ByteArrayOutputStream()
+            val frame = ShortArray(1600)  // exactly 100 ms @ 16 kHz
+            rec.startRecording()
+            _state.update { it.copy(dictationPhase = DictationPhase.RECORDING, dictationSeconds = 0) }
+            val start = System.currentTimeMillis()
+            while (!dictationStop && System.currentTimeMillis() - start < 120_000L) {
+                val n = rec.read(frame, 0, frame.size)
+                if (n > 0) {
+                    val bb = java.nio.ByteBuffer.allocate(n * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                    for (i in 0 until n) bb.putShort(frame[i])
+                    out.write(bb.array())
+                    _state.update { st ->
+                        st.copy(dictationSeconds = ((System.currentTimeMillis() - start) / 1000).toInt())
+                    }
+                } else if (n < 0) break
+            }
+            runCatching { rec.stop() }
+            val pcm = out.toByteArray()
+            val h = java.nio.ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            h.put("RIFF".toByteArray()); h.putInt(pcm.size + 36)
+            h.put("WAVE".toByteArray()); h.put("fmt ".toByteArray())
+            h.putInt(16); h.putShort(1); h.putShort(1)
+            h.putInt(rate); h.putInt(rate * 2)
+            h.putShort(2); h.putShort(16)
+            h.put("data".toByteArray()); h.putInt(pcm.size)
+            h.array() + pcm
+        } finally { rec.release() }
+    }
+
     // ---- vc66: attachments (gateway RPCs VERIFIED 2026-11-28 in
     // tui_gateway/methods_prompt.py: image.attach_bytes / pdf.attach / file.attach /
     // image.detach). Images+PDFs queue server-side onto the session; non-image files

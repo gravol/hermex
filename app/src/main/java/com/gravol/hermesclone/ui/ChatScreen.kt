@@ -10,6 +10,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -58,6 +59,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Terminal
@@ -148,6 +150,7 @@ import com.gravol.hermesclone.model.QueuedPrompt
 import com.gravol.hermesclone.model.ToolCard
 import com.gravol.hermesclone.state.AppViewModel
 import com.gravol.hermesclone.state.ChatState
+import com.gravol.hermesclone.state.DictationPhase
 import com.gravol.hermesclone.state.UiState
 
 /**
@@ -1649,6 +1652,22 @@ private fun ChatComposer(
         camFile = f
         launcher.launch(FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", f))
     }
+    // vc69: dictation transcript lands in the composer (append, keep existing draft)
+    LaunchedEffect(chatUi.pendingDictation) {
+        val t = chatUi.pendingDictation ?: return@LaunchedEffect
+        text = if (text.isBlank()) t else "$text ${t.trim()}"
+        vm.consumePendingDictation()
+    }
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) vm.startDictation()
+        else Toast.makeText(ctx, "Allow microphone to dictate", Toast.LENGTH_SHORT).show()
+    }
+    val startOrAskMic = {
+        if (ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED) vm.startDictation()
+        else micPermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+    }
     val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         val f = camFile
         if (ok && f != null && f.exists()) {
@@ -2072,7 +2091,13 @@ private fun ChatComposer(
                     value = text,
                     onValueChange = { text = it },
                     placeholder = {
-                        Text(if (running) "Queue a message..." else "Message $agentName\u2026",
+                        Text(when {
+                            chatUi.dictationPhase == DictationPhase.RECORDING ->
+                                "Listening… ${chatUi.dictationSeconds}s"
+                            chatUi.dictationPhase == DictationPhase.TRANSCRIBING -> "Transcribing…"
+                            running -> "Queue a message..."
+                            else -> "Message $agentName…"
+                        },
                             color = Color(0xFF6C6F7B), fontSize = 15.sp)
                     },
                     // official queues via the keyboard's send action while a turn runs
@@ -2169,17 +2194,47 @@ private fun ChatComposer(
                             tint = Color.White, modifier = Modifier.size(19.dp))
                     }
                 } else {
-                    // official idle: filled blue circle with white mic (voice capture not wired yet)
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(HmLiveBlue)
-                            .clickable { /* voice capture: NOTES gap */ },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.Filled.Mic, contentDescription = "Record voice message",
-                            tint = Color.White, modifier = Modifier.size(20.dp))
+                    // vc69: composer dictation — idle blue mic starts a capture; while
+                    // recording the circle goes red with a stop square (tap = stop &
+                    // transcribe, long-press = discard); transcribing shows a spinner.
+                    when (chatUi.dictationPhase) {
+                        DictationPhase.RECORDING -> Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFE5484D))
+                                .combinedClickable(
+                                    onClick = { vm.stopDictation() },
+                                    onLongClick = { vm.cancelDictation() },
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Filled.Stop, contentDescription = "Stop dictation",
+                                tint = Color.White, modifier = Modifier.size(20.dp))
+                        }
+                        DictationPhase.TRANSCRIBING -> Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(HmLiveBlue)
+                                .alpha(0.85f),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(
+                                color = Color.White, strokeWidth = 2.5.dp,
+                                modifier = Modifier.size(20.dp))
+                        }
+                        DictationPhase.IDLE -> Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(HmLiveBlue)
+                                .clickable { startOrAskMic() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Filled.Mic, contentDescription = "Start dictation",
+                                tint = Color.White, modifier = Modifier.size(20.dp))
+                        }
                     }
                 }
                 } // vc65 action row
