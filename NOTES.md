@@ -343,3 +343,16 @@ Jeff: image chip was name-only; wants mini pic + X top-right. PendingAttach now
 carries thumbBytes (client-side copy of the picked image); chip renders a 46dp
 rounded crop thumbnail with dark X badge top-right; pdf/file keep name chips.
 Downsampled to ~300px at decode. QA'd on test Pixel with real photo; X removes.
+
+## vc68 — stuck "working" row fix (0.5.19-workfix, 2026-11-28)
+Jeff: session row showed working ~13 min after the turn ended; manual refresh
+didn't clear it. ROOT CAUSE (VERIFIED via gateway logs + live active_list probe):
+gateway routes message.complete to the session's CURRENT transport only — with two
+clients on one session (he was driving me from desktop TUI while the phone clone
+watched the same session), the phone got message.start but the completion went to
+the TUI. Row stayed working (event-driven, never reconciled). Second hole:
+refreshAll() no-oped while DISCONNECTED, so his refresh did nothing.
+Fixes: (1) while any row claims working, reconcile against session.active_list
+(server truth) every 45s — also clears the OPEN chat's spinner from the same pass;
+(2) refreshAll while DISCONNECTED now clears live state instead of no-op.
+QA: fresh start + real turn — timer shows only on the genuinely-running session.

@@ -590,6 +590,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // vc68: while any roster row claims "working", reconcile against session.active_list
+    // every 45s. Covers the multi-client trap (message.complete routed to another
+    // transport) and any other missed event — the row can no longer stay stuck.
+    private var workingReconcileJob: Job? = null
+    private fun startWorkingReconciler() {
+        if (workingReconcileJob?.isActive == true) return
+        workingReconcileJob = viewModelScope.launch {
+            while (_state.value.working.isNotEmpty()) {
+                val w = ws ?: break
+                runCatching { refreshActiveLists(w) }
+                delay(45_000)
+            }
+        }
+    }
+
     private suspend fun refreshActiveLists(w: WsClient) {
         val profiles = _state.value.profiles.map { it.name }
         val working = mutableSetOf<String>()
@@ -621,7 +636,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val keep = st.workingSince.filterKeys { it in working }
             val merged = keep + sinceNew + working.filterNot { it in keep || it in sinceNew }
                 .associateWith { System.currentTimeMillis() }
-            st.copy(working = working, workingSince = merged)
+            // vc68: the open chat's spinner rides the same truth — if active_list no
+            // longer lists this session, its turn ended (event may have gone elsewhere).
+            val openLong = st.chat.longId
+            val openStill = st.chat.running && (openLong in working ||
+                st.chat.shortId in working ||
+                working.any { liveIdMap[it] == openLong })
+            st.copy(
+                working = working,
+                workingSince = merged,
+                chat = if (st.chat.running && !openStill)
+                    st.chat.copy(running = false, spinner = "", workingSinceMs = null)
+                else st.chat,
+            )
         }
     }
 
@@ -830,6 +857,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     workingSince = it.workingSince + (sessionId to (it.workingSince[sessionId] ?: System.currentTimeMillis()))
                         + (mapped?.let { m -> mapOf(m to (it.workingSince[m] ?: System.currentTimeMillis())) } ?: emptyMap()),
                 ) }
+                // vc68 (Jeff 2026-11-28: row stuck "working" ~13 min after the turn ended):
+                // the gateway routes message.complete to the session's CURRENT transport only.
+                // With two clients on one session (TUI + phone), the phone receives
+                // message.start but the completion goes to the other client — the row then
+                // stays working until a manual refresh. Self-heal: while any row claims
+                // working, reconcile against session.active_list (server truth).
+                startWorkingReconciler()
             }
             "message.complete" -> if (sessionId != null) {
                 _state.update { it.copy(working = it.working - sessionId - (liveIdMap[sessionId] ?: "")) }
@@ -1133,7 +1167,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun refreshAll() {
         val st = _state.value
-        if (st.phase == ConnPhase.DISCONNECTED) return
+        if (st.phase == ConnPhase.DISCONNECTED) {
+            // vc68: a refresh while fully disconnected used to no-op, leaving a stale
+            // "working" row forever (Jeff 2026-11-28). No socket = no truth; showing a
+            // stale live state is worse than showing none.
+            _state.update { it.copy(working = emptySet(), workingSince = emptyMap()) }
+            return
+        }
         _state.update { it.copy(refreshing = true) }
         viewModelScope.launch {
             val targets = st.selectedProfile?.let { listOf(it) } ?: profilesSnapshot()
