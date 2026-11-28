@@ -14,8 +14,8 @@ android {
         applicationId = "com.gravol.hermesclone"
         minSdk = 26
         targetSdk = 35
-        versionCode = 64
-        versionName = "0.5.15-composerpad"
+        versionCode = 65
+        versionName = "0.5.16-composerin"
     }
 
 

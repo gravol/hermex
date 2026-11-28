@@ -1898,26 +1898,14 @@ private fun ChatComposer(
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            // vc64 (Jeff): [+] and send/mic/stop sit OUTSIDE the text bubble with a
-            // visible gap — vc63 had them pressed against the pill edges.
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(HmAccentCircle.copy(alpha = 0.55f))
-                    .clickable { onAttachMenu(!attachMenu) }, // vc52
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Outlined.Add, contentDescription = "Add attachment",
-                    tint = HmTextPrimary, modifier = Modifier.size(20.dp))
-            }
-            Spacer(Modifier.width(10.dp))
+            // vc65 (Jeff): circles live INSIDE the bubble — cleaner look — but with
+            // real inner padding + gaps so they no longer hug the edges (vc63 complaint).
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(28.dp))
                     .background(HmSurface)
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                    .padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
             ) {
             OutlinedTextField(
                     value = text,
@@ -1957,8 +1945,20 @@ private fun ChatComposer(
                     shape = RoundedCornerShape(22.dp),
                     maxLines = 5,
                 )
-                // vc64: model chip row inside the bubble; circles live outside it
+                // vc65 action row inside the bubble: [+] · model chip · mic/send/stop
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(HmAccentCircle.copy(alpha = 0.55f))
+                        .clickable { onAttachMenu(!attachMenu) }, // vc52
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Outlined.Add, contentDescription = "Add attachment",
+                        tint = HmTextPrimary, modifier = Modifier.size(20.dp))
+                }
+                Spacer(Modifier.width(6.dp))
                 if (modelName.isNotBlank()) {
                     Row(
                         modifier = Modifier
@@ -1978,10 +1978,7 @@ private fun ChatComposer(
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                } // vc64 chip row
-            } // vc64 bubble column
-            Spacer(Modifier.width(10.dp))
-            if (running) {
+                if (running) {
                     // vc49: mic becomes the stop square — #402B43 circle + cream square
                     Box(
                         modifier = Modifier
@@ -2024,6 +2021,8 @@ private fun ChatComposer(
                             tint = Color.White, modifier = Modifier.size(20.dp))
                     }
                 }
-        } // vc64 outer composer row
+                } // vc65 action row
+            } // vc65 bubble column
+        }
     }
 }

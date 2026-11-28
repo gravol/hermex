@@ -315,3 +315,9 @@ Approx: provider glyph = purple sparkle (no provider icon assets in clone).
 Jeff: + and send were almost touching the bubble, disliked the look. vc64 moves
 [+] and mic/send/stop OUTSIDE the text bubble with 10dp gaps; bubble holds text
 row + model chip row only. QA'd on test Pixel: typing state clean both sides.
+
+## vc65 — circles back inside bubble w/ padding (0.5.16-composerin, 2026-11-28)
+Jeff reversed vc64: + and send INSIDE the type box is the cleaner look — just not
+hugging the edges. Final composer: single pill, text row top; action row inside =
+[+] (6dp from edge, 6dp gap to chip) · model chip · mic/send/stop (6dp from edge).
+QA'd on test Pixel — gaps clean both sides. THIS is the settled composer design.
