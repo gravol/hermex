@@ -74,7 +74,7 @@ import com.gravol.hermesclone.state.AppViewModel
 // ---------------------------------------------------------------------------
 
 @Composable
-private fun SubSectionHeader(text: String) {
+internal fun SubSectionHeader(text: String) {
     Text(text, color = HmTextMuted, fontSize = 13.sp,
         modifier = Modifier.padding(start = 4.dp, top = 18.dp, bottom = 6.dp))
 }

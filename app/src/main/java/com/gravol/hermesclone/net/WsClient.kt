@@ -120,6 +120,9 @@ class WsClient(
     var onOpen: (() -> Unit)? = null
     var onClosed: ((code: Int, reason: String) -> Unit)? = null
     var onEvent: ((type: String, sessionId: String?, payload: JsonElement, seq: Long?) -> Unit)? = null
+    // vc71: aggregated delta-event counts for the debug ring (flushed on the next
+    // non-delta event so token floods don't blow the ring).
+    private val deltaCounts = HashMap<String, Long>()
     var onServerRequest: ((id: String, method: String, params: JsonObject) -> Unit)? = null
 
     val isOpen: Boolean get() = socket != null && opened.isCompleted
@@ -191,6 +194,13 @@ class WsClient(
 
     suspend fun rpc(method: String, params: JsonObject, timeoutMs: Long = RPC_TIMEOUT_MS): JsonElement {
         val id = nextId.getAndIncrement()
+        // vc71: debug ring — method + param KEYS + sizes only (never values: tickets,
+        // passwords, base64 audio). Delta events are counted, not logged individually.
+        com.gravol.hermesclone.util.DebugLog.log(
+            com.gravol.hermesclone.util.DebugLog.RPC,
+            "→ #$id $method (${paramsSummary(params)})",
+        )
+        val t0 = System.currentTimeMillis()
         val frame = buildJsonObject {
             put("jsonrpc", "2.0")
             put("id", id)
@@ -202,14 +212,37 @@ class WsClient(
         val sent = socket?.send(frame.toString()) ?: false
         if (!sent) {
             pending.remove(id)
+            com.gravol.hermesclone.util.DebugLog.log(
+                com.gravol.hermesclone.util.DebugLog.RPC, "← #$id NOT SENT (socket closed)")
             error("websocket not open")
         }
         try {
-            return withTimeout(timeoutMs) { deferred.await() }
+            val res = withTimeout(timeoutMs) { deferred.await() }
+            com.gravol.hermesclone.util.DebugLog.log(
+                com.gravol.hermesclone.util.DebugLog.RPC,
+                "← #$id $method ok ${System.currentTimeMillis() - t0}ms")
+            return res
+        } catch (e: RpcException) {
+            com.gravol.hermesclone.util.DebugLog.log(
+                com.gravol.hermesclone.util.DebugLog.RPC,
+                "← #$id $method ERR ${e.code} ${e.message} ${System.currentTimeMillis() - t0}ms")
+            throw e
+        } catch (e: Exception) {
+            com.gravol.hermesclone.util.DebugLog.log(
+                com.gravol.hermesclone.util.DebugLog.RPC,
+                "← #$id $method FAIL ${e::class.simpleName} ${System.currentTimeMillis() - t0}ms")
+            throw e
         } finally {
             pending.remove(id)
         }
     }
+
+    /** Param keys + value sizes only — safe to export/share. */
+    private fun paramsSummary(params: JsonObject): String =
+        params.entries.joinToString(",") { (k, v) ->
+            val s = v.toString()
+            if (k.contains("base64", true) || s.length > 24) "$k(${s.length}B)" else "$k=$s"
+        }
 
     /** Send a C2S request frame without waiting for its result (clarify.lock —
      * VERIFIED: a normal int-id request {request_id, question_id, answer, profile};
@@ -270,6 +303,20 @@ class WsClient(
                     it.content.toLongOrNull()
                 }
                 if (seq != null && (lastSeq == null || seq > lastSeq!!)) lastSeq = seq
+                // vc71: deltas flood (every token) — count them; log everything else verbatim.
+                if (type.contains("delta")) {
+                    deltaCounts[type] = (deltaCounts[type] ?: 0L) + 1
+                } else {
+                    val pendingDeltas = deltaCounts.entries.sumOf { it.value }
+                    if (pendingDeltas > 0) {
+                        com.gravol.hermesclone.util.DebugLog.log(
+                            com.gravol.hermesclone.util.DebugLog.WS,
+                            "← …${deltaCounts.entries.joinToString(",") { "${it.key}×${it.value}" }}")
+                        deltaCounts.clear()
+                    }
+                    com.gravol.hermesclone.util.DebugLog.log(
+                        com.gravol.hermesclone.util.DebugLog.WS, "← event $type sid=${sessionId ?: "-"}")
+                }
                 onEvent?.invoke(type, sessionId, payload, seq)
             }
 
