@@ -270,3 +270,11 @@ Jeff: "impossible to use" — two real bugs, both reproduced on the test Pixel:
    keep slashLastToken in sync.
 QA on vc59 debug: /steer popup -> space closes -> type arg -> send works -> composer
 clears; row-tap accept stays closed; keystrokes land live with popup open.
+
+## vc60 — slash CARD popup focus (0.5.11-slashfocus, 2026-11-28)
+vc59 fixed the catcher Popup's focusable=true but the CARD popup (line ~1772) was
+still focusable=true — still stole IME focus -> "type /u: popup drops, press u again
+and it types". vc60: focusable=false on the slash card AND the attach-menu popup.
+Compose rule (final): EVERY Popup rendered over the composer must set
+PopupProperties(focusable=false). adb keyevents cannot reproduce IME-focus theft
+(they bypass Gboard's composing path) — only real-device typing catches it.

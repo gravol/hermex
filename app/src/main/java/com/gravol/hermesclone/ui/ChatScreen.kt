@@ -1729,7 +1729,10 @@ private fun ChatComposer(
         // (off-v50-attachmenu.png: Camera / Scan Document / Photo Library / Files /
         // Drawing / Voice Message). RENDER-ONLY — rows dismiss the menu; pickers not wired.
         if (attachMenu) {
+            // vc60: same rule as the slash card — Popups over the composer stay
+            // focusable=false so they can never steal IME focus.
             androidx.compose.ui.window.Popup(
+                properties = androidx.compose.ui.window.PopupProperties(focusable = false),
                 alignment = Alignment.BottomStart,
                 offset = androidx.compose.ui.unit.IntOffset(36, -(barHPx + 8)),
             ) {
@@ -1769,7 +1772,12 @@ private fun ChatComposer(
         // "N matches" header right-aligned, rows = ⚡/⌘ icon, blue /name, gray one-line
         // description, outlined category badge). Full composer width, ~8 rows visible.
         if (slashOpen) {
+            // vc60 P1 (Jeff: "/u -> popup drops, press u again and it types"): THIS card
+            // Popup was focusable=true by default and stole IME focus from the composer,
+            // so the first keystroke after it opened/closed went nowhere. vc59 only fixed
+            // the catcher Popup — every Popup over the composer must be focusable=false.
             androidx.compose.ui.window.Popup(
+                properties = androidx.compose.ui.window.PopupProperties(focusable = false),
                 alignment = Alignment.BottomStart,
                 offset = androidx.compose.ui.unit.IntOffset(26, -(barHPx + 8)),
             ) {
