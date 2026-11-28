@@ -369,3 +369,16 @@ stop circle + "Listening… Ns" (tap=stop&transcribe, long-press=discard) -> spi
 contract + _LONG_HANDLERS + regenerated contract artifacts.
 GATEWAY RESTART REQUIRED for voice.transcribe (systemd user service; `hermes gateway
 restart` kills the in-flight turn — schedule detached with delay).
+
+## vc70 — settings sub-screens now persist (0.5.21-settings, 2026-11-28)
+Were render-only (vc52). New ClonePrefs (hm_local "cp_*"): Look&Feel (appearance/
+accent/bg swatches/text size), Chat extras (style/dismissKb/workspaceLoc/streamReplies/
+openInHermes/activityEmoji), Notifications (6 cats + showSource + workingAgents),
+Security (requireLock). Chat "In New Chats" toggles bind to the EXISTING shared
+ChatPrefs (same store as per-chat sheet; no per-chat override layer in clone yet).
+Behavior wired: Thinking (hides Thought blocks — VERIFIED, survives app kill),
+Dismiss keyboard after sending (VERIFIED: LocalSoftwareKeyboardController.hide() was
+a NO-OP with focused Gboard; focusManager.clearFocus() + InputMethodManager
+.hideSoftInputFromWindow(view.windowToken) works). Notifications "Open Android
+settings" now opens the app notification page. Persisted-but-inert (need theme
+system / notification pipeline / lock activity): everything else — honest state.

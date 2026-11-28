@@ -78,10 +78,10 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit, onOpenGateways: () -> U
     BackHandler(enabled = page != SettingsPage.MAIN) { page = SettingsPage.MAIN }
 
     when (page) {
-        SettingsPage.LOOK_FEEL -> LookFeelSettingsScreen(onBack = { page = SettingsPage.MAIN })
-        SettingsPage.CHAT -> ChatSettingsScreen(onBack = { page = SettingsPage.MAIN })
-        SettingsPage.NOTIFICATIONS -> NotificationsSettingsScreen(onBack = { page = SettingsPage.MAIN })
-        SettingsPage.SECURITY -> SecuritySettingsScreen(onBack = { page = SettingsPage.MAIN })
+        SettingsPage.LOOK_FEEL -> LookFeelSettingsScreen(vm, onBack = { page = SettingsPage.MAIN })
+        SettingsPage.CHAT -> ChatSettingsScreen(vm, onBack = { page = SettingsPage.MAIN })
+        SettingsPage.NOTIFICATIONS -> NotificationsSettingsScreen(vm, onBack = { page = SettingsPage.MAIN })
+        SettingsPage.SECURITY -> SecuritySettingsScreen(vm, onBack = { page = SettingsPage.MAIN })
         SettingsPage.AGENTS -> AgentsScreen(vm, onBack = { page = SettingsPage.MAIN })
         SettingsPage.MAIN -> Unit
     }

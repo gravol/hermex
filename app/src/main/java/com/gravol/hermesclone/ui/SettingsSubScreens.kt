@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.platform.LocalContext
 import com.gravol.hermesclone.state.AppViewModel
 
 // ---------------------------------------------------------------------------
@@ -117,12 +118,15 @@ private val hmAccents = listOf(
 )
 
 @Composable
-internal fun LookFeelSettingsScreen(onBack: () -> Unit) {
-    var appearance by remember { mutableIntStateOf(0) } // 0 System 1 Light 2 Dark
-    var accent by remember { mutableIntStateOf(0) }
-    var lightBg by remember { mutableIntStateOf(0) }
-    var darkBg by remember { mutableIntStateOf(0) }
-    var textSize by remember { mutableStateOf(0.5f) }
+internal fun LookFeelSettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
+    // vc70: all controls persist via ClonePrefs (were render-only vc52)
+    val st by vm.state.collectAsStateWithLifecycle()
+    val cp = st.clonePrefs
+    val appearance = cp.appearance   // 0 System 1 Light 2 Dark
+    val accent = cp.accent
+    val lightBg = cp.lightBg
+    val darkBg = cp.darkBg
+    val textSize = cp.textSize
     SettingsSubScreenScaffold("Look & Feel", onBack) { pad ->
         Column(
             Modifier.padding(pad).fillMaxSize()
@@ -138,7 +142,7 @@ internal fun LookFeelSettingsScreen(onBack: () -> Unit) {
                                 .background(if (appearance == i) HmRowHighlight else HmBackground)
                                 .border(1.dp, if (appearance == i) HmLiveBlue.copy(alpha = 0.6f)
                                     else HmBorder.copy(alpha = 0.5f), RoundedCornerShape(20.dp))
-                                .clickable { appearance = i }
+                                .clickable { vm.setClonePref("appearance", i) }
                                 .padding(vertical = 10.dp),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -165,7 +169,7 @@ internal fun LookFeelSettingsScreen(onBack: () -> Unit) {
                                                 if (accent == idx) 2.dp else 0.dp,
                                                 HmTextPrimary, RoundedCornerShape(12.dp),
                                             )
-                                            .clickable { accent = idx },
+                                            .clickable { vm.setClonePref("accent", idx) },
                                     )
                                     Spacer(Modifier.height(4.dp))
                                     Text(pair.first, fontSize = 10.sp, color = HmTextMuted,
@@ -188,7 +192,7 @@ internal fun LookFeelSettingsScreen(onBack: () -> Unit) {
                                     .border(if (lightBg == i) 2.dp else 1.dp,
                                         if (lightBg == i) HmLiveBlue else HmBorder.copy(alpha = 0.5f),
                                         RoundedCornerShape(12.dp))
-                                    .clickable { lightBg = i },
+                                    .clickable { vm.setClonePref("light_bg", i) },
                                 contentAlignment = Alignment.BottomStart,
                             ) {
                                 Text(label, fontSize = 12.sp, color = Color(0xFF101024),
@@ -209,7 +213,7 @@ internal fun LookFeelSettingsScreen(onBack: () -> Unit) {
                                 .border(if (darkBg == i) 2.dp else 1.dp,
                                     if (darkBg == i) HmLiveBlue else HmBorder.copy(alpha = 0.5f),
                                     RoundedCornerShape(12.dp))
-                                .clickable { darkBg = i },
+                                .clickable { vm.setClonePref("dark_bg", i) },
                             contentAlignment = Alignment.BottomStart,
                         ) {
                             Text(label, fontSize = 12.sp, color = HmTextPrimary,
@@ -228,7 +232,7 @@ internal fun LookFeelSettingsScreen(onBack: () -> Unit) {
             SettingCard {
                 SettingRow(Icons.Outlined.ChatBubbleOutline, "Choose text size", "Medium")
                 Slider(
-                    value = textSize, onValueChange = { textSize = it },
+                    value = textSize, onValueChange = { vm.setClonePref("text_size", it) },
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                     colors = SliderDefaults.colors(
                         thumbColor = HmLiveBlue, activeTrackColor = HmLiveBlue,
@@ -246,19 +250,24 @@ internal fun LookFeelSettingsScreen(onBack: () -> Unit) {
 // ---------------------------------------------------------------------------
 
 @Composable
-internal fun ChatSettingsScreen(onBack: () -> Unit) {
-    var style by remember { mutableIntStateOf(0) }
-    var dismissKb by remember { mutableStateOf(false) }
-    var workspaceLoc by remember { mutableStateOf(true) }
-    var streamReplies by remember { mutableStateOf(true) }
-    var toolCalls by remember { mutableStateOf(false) }
-    var deviceActions by remember { mutableStateOf(false) }
-    var thinking by remember { mutableStateOf(true) }
-    var foldTurns by remember { mutableStateOf(true) }
-    var linkPreviews by remember { mutableStateOf(false) }
-    var memoryUpdates by remember { mutableStateOf(false) }
-    var openInHermes by remember { mutableStateOf(false) }
-    var activityEmoji by remember { mutableStateOf(true) }
+internal fun ChatSettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
+    // vc70: persisted. "In New Chats" toggles bind to the shared ChatPrefs (the same
+    // store the per-chat sheet uses — clone has no per-chat override layer yet).
+    val st by vm.state.collectAsStateWithLifecycle()
+    val cp = st.clonePrefs
+    val chat = st.chatPrefs
+    val style = cp.chatStyle
+    val dismissKb = cp.dismissKb
+    val workspaceLoc = cp.workspaceLoc
+    val streamReplies = cp.streamReplies
+    val toolCalls = chat.showToolCalls
+    val deviceActions = chat.deviceActions
+    val thinking = chat.showThinking
+    val foldTurns = chat.foldFinishedTurns
+    val linkPreviews = chat.linkPreviews
+    val memoryUpdates = chat.memoryUpdates
+    val openInHermes = cp.openInHermes
+    val activityEmoji = cp.activityEmoji
     SettingsSubScreenScaffold("Chat", onBack) { pad ->
         Column(
             Modifier.padding(pad).fillMaxSize()
@@ -275,7 +284,7 @@ internal fun ChatSettingsScreen(onBack: () -> Unit) {
                                 .border(if (style == i) 2.dp else 1.dp,
                                     if (style == i) HmLiveBlue else HmBorder.copy(alpha = 0.5f),
                                     RoundedCornerShape(12.dp))
-                                .clickable { style = i }
+                                .clickable { vm.setClonePref("chat_style", i) }
                                 .padding(10.dp),
                         ) {
                             // mini message previews (official shows sample bubbles in each card)
@@ -303,57 +312,57 @@ internal fun ChatSettingsScreen(onBack: () -> Unit) {
             SubSectionHeader("Keyboard")
             SettingCard {
                 ToggleRow("Dismiss keyboard after sending",
-                    "Off keeps the keyboard ready for your next message.", dismissKb) { dismissKb = it }
+                    "Off keeps the keyboard ready for your next message.", dismissKb) { vm.setClonePref("dismiss_kb", it) }
             }
             SubSectionHeader("Header")
             SettingCard {
                 ToggleRow("Workspace location",
                     "Shows the folder each chat works in under the agent's name. Off shows the chat's project, when it has one.",
-                    workspaceLoc) { workspaceLoc = it }
+                    workspaceLoc) { vm.setClonePref("workspace_loc", it) }
             }
             SubSectionHeader("Replies")
             SettingCard {
                 ToggleRow("Stream replies",
                     "Shows each reply as Hermes writes it. Off shows the whole reply once it's finished.",
-                    streamReplies) { streamReplies = it }
+                    streamReplies) { vm.setClonePref("stream_replies", it) }
             }
             SubSectionHeader("In New Chats")
             SettingCard {
                 ToggleRow("Tool calls", "Shows the tools Hermes uses between messages.",
-                    toolCalls) { toolCalls = it }
+                    toolCalls) { vm.setChatPref("tool_calls", it) }
                 SettingDivider()
                 ToggleRow("Device actions",
                     "Shows calendar, health and other device requests between messages.",
-                    deviceActions) { deviceActions = it }
+                    deviceActions) { vm.setChatPref("device_actions", it) }
                 SettingDivider()
                 ToggleRow("Thinking",
                     "Shows the model's reasoning before it answers, when the model provides it.",
-                    thinking) { thinking = it }
+                    thinking) { vm.setChatPref("thinking", it) }
                 SettingDivider()
                 ToggleRow("Fold finished turns",
                     "Collapses tool calls and thinking into one row once Hermes has answered.",
-                    foldTurns) { foldTurns = it }
+                    foldTurns) { vm.setChatPref("fold_turns", it) }
                 SettingDivider()
                 ToggleRow("Link previews",
                     "Shows a preview card for each web page a reply links to. Previews are loaded by this phone.",
-                    linkPreviews) { linkPreviews = it }
+                    linkPreviews) { vm.setChatPref("link_previews", it) }
                 SettingDivider()
                 ToggleRow("Memory updates",
                     "Shows a note when Hermes updates its memory or skills after a turn.",
-                    memoryUpdates) { memoryUpdates = it }
+                    memoryUpdates) { vm.setChatPref("memory_updates", it) }
             }
             Text("Each chat can change these in its own settings. Chats you already changed keep their choice.",
                 color = HmTextMuted, fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
             SubSectionHeader("Links")
             SettingCard {
                 ToggleRow("Open links in Hermes Agent",
-                    "Off opens web pages in your default browser.", openInHermes) { openInHermes = it }
+                    "Off opens web pages in your default browser.", openInHermes) { vm.setClonePref("open_in_hermes", it) }
             }
             SubSectionHeader("Activity")
             SettingCard {
                 ToggleRow("Activity emoji",
                     "Show an emoji in a group chat's header for what its agents are doing.",
-                    activityEmoji) { activityEmoji = it }
+                    activityEmoji) { vm.setClonePref("activity_emoji", it) }
             }
             Spacer(Modifier.height(24.dp))
         }
@@ -365,13 +374,18 @@ internal fun ChatSettingsScreen(onBack: () -> Unit) {
 // ---------------------------------------------------------------------------
 
 @Composable
-internal fun NotificationsSettingsScreen(onBack: () -> Unit) {
-    var agentReplies by remember { mutableStateOf(true) }
-    var approvals by remember { mutableStateOf(true) }
-    var automations by remember { mutableStateOf(true) }
-    var gatewayStatus by remember { mutableStateOf(true) }
-    var showSource by remember { mutableStateOf(true) }
-    var workingAgents by remember { mutableStateOf(true) }
+internal fun NotificationsSettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
+    // vc70: persisted (clone has no local notification pipeline yet — values are stored
+    // for it; "Open Android settings" now actually opens the app's notification page).
+    val st by vm.state.collectAsStateWithLifecycle()
+    val cp = st.clonePrefs
+    val agentReplies = cp.notifAgentReplies
+    val approvals = cp.notifApprovals
+    val automations = cp.notifAutomations
+    val gatewayStatus = cp.notifGatewayStatus
+    val showSource = cp.notifShowSource
+    val workingAgents = cp.notifWorkingAgents
+    val ctx = LocalContext.current
     SettingsSubScreenScaffold("Notifications", onBack) { pad ->
         Column(
             Modifier.padding(pad).fillMaxSize()
@@ -385,18 +399,25 @@ internal fun NotificationsSettingsScreen(onBack: () -> Unit) {
                         color = HmTextMuted, fontSize = 12.sp, lineHeight = 16.sp,
                         modifier = Modifier.padding(top = 3.dp))
                     Text("Open Android settings", color = HmLiveBlue, fontSize = 13.sp,
-                        modifier = Modifier.padding(top = 10.dp).clickable { })
+                        modifier = Modifier.padding(top = 10.dp).clickable {
+                            runCatching {
+                                ctx.startActivity(android.content.Intent(
+                                    android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,
+                                        ctx.packageName))
+                            }
+                        })
                 }
             }
             SubSectionHeader("Categories on This Device")
             SettingCard {
-                ToggleRow("Agent Replies", "", agentReplies) { agentReplies = it }
+                ToggleRow("Agent Replies", "", agentReplies) { vm.setClonePref("notif_agent", it) }
                 SettingDivider()
-                ToggleRow("Approvals & Questions", "", approvals) { approvals = it }
+                ToggleRow("Approvals & Questions", "", approvals) { vm.setClonePref("notif_approvals", it) }
                 SettingDivider()
-                ToggleRow("Automations & Deliveries", "", automations) { automations = it }
+                ToggleRow("Automations & Deliveries", "", automations) { vm.setClonePref("notif_automations", it) }
                 SettingDivider()
-                ToggleRow("Gateway Status", "", gatewayStatus) { gatewayStatus = it }
+                ToggleRow("Gateway Status", "", gatewayStatus) { vm.setClonePref("notif_gateway", it) }
             }
             Text("Choose sounds, vibration and how notifications appear on this device.",
                 color = HmTextMuted, fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
@@ -404,13 +425,13 @@ internal fun NotificationsSettingsScreen(onBack: () -> Unit) {
             SettingCard {
                 ToggleRow("Show Source",
                     "Shows which app a message came from, such as Telegram or WhatsApp. Applies to new notifications. Event details and routine names are always shown.",
-                    showSource) { showSource = it }
+                    showSource) { vm.setClonePref("notif_source", it) }
             }
             SubSectionHeader("Working Agents")
             SettingCard {
                 ToggleRow("Working Agents",
                     "Show which agents are working, for how long, what they are doing and any question waiting for you, in an ongoing notification while Hermes Agent is in the background. Turning this off removes it from this device.",
-                    workingAgents) { workingAgents = it }
+                    workingAgents) { vm.setClonePref("notif_working", it) }
             }
             SubSectionHeader("Instances")
             SettingCard {
@@ -426,8 +447,10 @@ internal fun NotificationsSettingsScreen(onBack: () -> Unit) {
 // ---------------------------------------------------------------------------
 
 @Composable
-internal fun SecuritySettingsScreen(onBack: () -> Unit) {
-    var requireLock by remember { mutableStateOf(false) }
+internal fun SecuritySettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
+    // vc70: persisted; enforcement still needs a lock activity — stored for it.
+    val st by vm.state.collectAsStateWithLifecycle()
+    val requireLock = st.clonePrefs.requireLock
     SettingsSubScreenScaffold("Security", onBack) { pad ->
         Column(
             Modifier.padding(pad).fillMaxSize()
@@ -435,7 +458,7 @@ internal fun SecuritySettingsScreen(onBack: () -> Unit) {
         ) {
             SettingCard {
                 ToggleRow("Require Screen Lock", "Required each time the app opens.",
-                    requireLock) { requireLock = it }
+                    requireLock) { vm.setClonePref("require_lock", it) }
             }
             Text("Open Security Settings", color = HmLiveBlue, fontSize = 13.sp,
                 modifier = Modifier.padding(start = 4.dp, top = 12.dp).clickable { })

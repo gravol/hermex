@@ -68,6 +68,31 @@ data class ProfileGroup(
 /** The official Chat Settings sheet's "Show in this chat" toggles (verified on official
  *  2026-11-24). Persisted app-wide in hm_chat prefs. Tool calls + Fold finished turns gate
  *  rendering today; Device actions/Link previews/Thinking persist state until V4 renders them. */
+data class ClonePrefs(
+    // vc70: settings sub-screens now PERSIST (were render-only vc52). Ints/floats are
+    // segment/slider indices; booleans map 1:1 to the official toggles. Wire-up status:
+    // dismissKb is honored (keyboard hides after send); theme/accent/notifications
+    // values persist + restore but their visual effect still needs the theme system.
+    val appearance: Int = 0,        // 0 System 1 Light 2 Dark
+    val accent: Int = 0,
+    val lightBg: Int = 0,
+    val darkBg: Int = 0,
+    val textSize: Float = 0.5f,
+    val chatStyle: Int = 0,
+    val dismissKb: Boolean = false,
+    val workspaceLoc: Boolean = true,
+    val streamReplies: Boolean = true,
+    val openInHermes: Boolean = false,
+    val activityEmoji: Boolean = true,
+    val notifAgentReplies: Boolean = true,
+    val notifApprovals: Boolean = true,
+    val notifAutomations: Boolean = true,
+    val notifGatewayStatus: Boolean = true,
+    val notifShowSource: Boolean = true,
+    val notifWorkingAgents: Boolean = true,
+    val requireLock: Boolean = false,
+)
+
 data class ChatPrefs(
     val showToolCalls: Boolean = true,
     val deviceActions: Boolean = true,
@@ -141,6 +166,7 @@ data class UiState(
     val profileOrder: List<String> = emptyList(),
     val chat: ChatState = ChatState(),
     val chatPrefs: ChatPrefs = ChatPrefs(),
+    val clonePrefs: ClonePrefs = ClonePrefs(),
     /** unanswered server->client requests (approval/clarify cards), phase 3 */
     val pendingSrqs: List<PendingSrq> = emptyList(),
     /** phase 4: model picker sheet */
@@ -267,6 +293,65 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---- vc70: ClonePrefs load + generic persisted setter ----
+    private fun loadClonePrefs() {
+        val p = localPrefs
+        _state.update { it.copy(clonePrefs = ClonePrefs(
+            appearance = p.getInt("cp_appearance", 0),
+            accent = p.getInt("cp_accent", 0),
+            lightBg = p.getInt("cp_light_bg", 0),
+            darkBg = p.getInt("cp_dark_bg", 0),
+            textSize = p.getFloat("cp_text_size", 0.5f),
+            chatStyle = p.getInt("cp_chat_style", 0),
+            dismissKb = p.getBoolean("cp_dismiss_kb", false),
+            workspaceLoc = p.getBoolean("cp_workspace_loc", true),
+            streamReplies = p.getBoolean("cp_stream_replies", true),
+            openInHermes = p.getBoolean("cp_open_in_hermes", false),
+            activityEmoji = p.getBoolean("cp_activity_emoji", true),
+            notifAgentReplies = p.getBoolean("cp_notif_agent", true),
+            notifApprovals = p.getBoolean("cp_notif_approvals", true),
+            notifAutomations = p.getBoolean("cp_notif_automations", true),
+            notifGatewayStatus = p.getBoolean("cp_notif_gateway", true),
+            notifShowSource = p.getBoolean("cp_notif_source", true),
+            notifWorkingAgents = p.getBoolean("cp_notif_working", true),
+            requireLock = p.getBoolean("cp_require_lock", false),
+        )) }
+    }
+
+    fun setClonePref(key: String, value: Any) {
+        localPrefs.edit().apply {
+            when (value) {
+                is Int -> putInt("cp_$key", value)
+                is Boolean -> putBoolean("cp_$key", value)
+                is Float -> putFloat("cp_$key", value)
+            }
+        }.apply()
+        _state.update { st ->
+            val c = st.clonePrefs
+            st.copy(clonePrefs = when (key) {
+                "appearance" -> c.copy(appearance = value as Int)
+                "accent" -> c.copy(accent = value as Int)
+                "light_bg" -> c.copy(lightBg = value as Int)
+                "dark_bg" -> c.copy(darkBg = value as Int)
+                "text_size" -> c.copy(textSize = value as Float)
+                "chat_style" -> c.copy(chatStyle = value as Int)
+                "dismiss_kb" -> c.copy(dismissKb = value as Boolean)
+                "workspace_loc" -> c.copy(workspaceLoc = value as Boolean)
+                "stream_replies" -> c.copy(streamReplies = value as Boolean)
+                "open_in_hermes" -> c.copy(openInHermes = value as Boolean)
+                "activity_emoji" -> c.copy(activityEmoji = value as Boolean)
+                "notif_agent" -> c.copy(notifAgentReplies = value as Boolean)
+                "notif_approvals" -> c.copy(notifApprovals = value as Boolean)
+                "notif_automations" -> c.copy(notifAutomations = value as Boolean)
+                "notif_gateway" -> c.copy(notifGatewayStatus = value as Boolean)
+                "notif_source" -> c.copy(notifShowSource = value as Boolean)
+                "notif_working" -> c.copy(notifWorkingAgents = value as Boolean)
+                "require_lock" -> c.copy(requireLock = value as Boolean)
+                else -> c
+            })
+        }
+    }
+
     fun openChatSettings(open: Boolean) {
         _state.update { it.copy(chat = it.chat.copy(settingsSheet = open)) }
         if (open) fetchContextBreakdown()
@@ -321,6 +406,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         loadPins()
         loadFilters()
         loadChatPrefs()
+        loadClonePrefs()
         // Auto-reconnect to the last-used gateway after process death (system kill or
         // force-stop). Explicit disconnect() clears the marker so we don't fight the user.
         val activeId = localPrefs.getString("active_gw", null)

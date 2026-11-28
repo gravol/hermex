@@ -1631,6 +1631,8 @@ private fun ChatComposer(
     onModelClick: () -> Unit = {},
 ) {
     var text by remember { mutableStateOf("") }
+    val composerView = androidx.compose.ui.platform.LocalView.current
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     var barHPx by remember { mutableIntStateOf(0) }
     var barWPx by remember { mutableIntStateOf(0) }
     // ---- vc66: + menu pickers (gateway image.attach_bytes / pdf.attach / file.attach) ----
@@ -1788,6 +1790,17 @@ private fun ChatComposer(
         vm.clearPendingAttachments()
         text = ""
         slashItems = emptyList()
+        // vc70: honor the persisted Chat setting "Dismiss keyboard after sending".
+        // LocalSoftwareKeyboardController.hide() is a no-op on many IMEs (verified:
+        // keyboard stayed); InputMethodManager with the view token actually works.
+        if (vm.state.value.clonePrefs.dismissKb) {
+            // Gboard re-shows the IME while the field still holds focus — clear focus
+            // first, then hide (both needed; hide alone was a no-op in QA).
+            focusManager.clearFocus()
+            val imm = ctx.getSystemService(android.content.Context.INPUT_METHOD_SERVICE)
+                as android.view.inputmethod.InputMethodManager
+            imm.hideSoftInputFromWindow(composerView.windowToken, 0)
+        }
     }
     // Edit (queued or user pill) pushes text back into the composer
     LaunchedEffect(prefill) {

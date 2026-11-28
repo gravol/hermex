@@ -14,8 +14,8 @@ android {
         applicationId = "com.gravol.hermesclone"
         minSdk = 26
         targetSdk = 35
-        versionCode = 69
-        versionName = "0.5.20-dictation"
+        versionCode = 70
+        versionName = "0.5.21-settings"
     }
 
 
