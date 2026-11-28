@@ -310,3 +310,8 @@ Restructured composer pill to official two-row layout: text row on top, action
 row below = [+] + tappable model chip (sparkle + title-cased slug) + mic/send/stop.
 Chip tap opens ModelSheet. QA on test Pixel: typing state, chip→sheet, verified.
 Approx: provider glyph = purple sparkle (no provider icon assets in clone).
+
+## vc64 — composer circle spacing (0.5.15-composerpad, 2026-11-28)
+Jeff: + and send were almost touching the bubble, disliked the look. vc64 moves
+[+] and mic/send/stop OUTSIDE the text bubble with 10dp gaps; bubble holds text
+row + model chip row only. QA'd on test Pixel: typing state clean both sides.

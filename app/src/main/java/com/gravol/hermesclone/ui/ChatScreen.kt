@@ -1898,14 +1898,26 @@ private fun ChatComposer(
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            // vc63 official two-row pill (VERIFIED 2026-11-28): text row on top, action
-            // row below = [+] + tappable model icon/name chip + mic/send/stop circle.
+            // vc64 (Jeff): [+] and send/mic/stop sit OUTSIDE the text bubble with a
+            // visible gap — vc63 had them pressed against the pill edges.
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(HmAccentCircle.copy(alpha = 0.55f))
+                    .clickable { onAttachMenu(!attachMenu) }, // vc52
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Outlined.Add, contentDescription = "Add attachment",
+                    tint = HmTextPrimary, modifier = Modifier.size(20.dp))
+            }
+            Spacer(Modifier.width(10.dp))
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(28.dp))
                     .background(HmSurface)
-                    .padding(start = 4.dp, end = 8.dp, top = 2.dp, bottom = 2.dp),
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
             ) {
             OutlinedTextField(
                     value = text,
@@ -1945,19 +1957,8 @@ private fun ChatComposer(
                     shape = RoundedCornerShape(22.dp),
                     maxLines = 5,
                 )
-                // vc63 action row (official): [+] + tappable model chip + mic/send/stop
+                // vc64: model chip row inside the bubble; circles live outside it
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(HmAccentCircle.copy(alpha = 0.55f))
-                        .clickable { onAttachMenu(!attachMenu) }, // vc52
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Outlined.Add, contentDescription = "Add attachment",
-                        tint = HmTextPrimary, modifier = Modifier.size(20.dp))
-                }
                 if (modelName.isNotBlank()) {
                     Row(
                         modifier = Modifier
@@ -1977,7 +1978,10 @@ private fun ChatComposer(
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                if (running) {
+                } // vc64 chip row
+            } // vc64 bubble column
+            Spacer(Modifier.width(10.dp))
+            if (running) {
                     // vc49: mic becomes the stop square — #402B43 circle + cream square
                     Box(
                         modifier = Modifier
@@ -2020,8 +2024,6 @@ private fun ChatComposer(
                             tint = Color.White, modifier = Modifier.size(20.dp))
                     }
                 }
-                } // vc63 action row
-            } // vc63 pill column
-        }
+        } // vc64 outer composer row
     }
 }
