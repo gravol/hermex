@@ -10,6 +10,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import okhttp3.OkHttpClient
@@ -179,7 +180,12 @@ class WsClient(
     }
 
     /** Send a JSON-RPC request and suspend for its result. */
-    suspend fun rpc(method: String, params: JsonObject): JsonElement {
+    /** JSON-RPC error with the gateway's numeric code (4018 = "use command.dispatch"
+     *  for skill/plugin commands — VERIFIED gateway behavior, official app falls back
+     *  on exactly this code; smali vei.smali). */
+    class RpcException(val code: Int, message: String) : RuntimeException(message)
+
+    suspend fun rpc(method: String, params: JsonObject, timeoutMs: Long = RPC_TIMEOUT_MS): JsonElement {
         val id = nextId.getAndIncrement()
         val frame = buildJsonObject {
             put("jsonrpc", "2.0")
@@ -195,7 +201,7 @@ class WsClient(
             error("websocket not open")
         }
         try {
-            return withTimeout(RPC_TIMEOUT_MS) { deferred.await() }
+            return withTimeout(timeoutMs) { deferred.await() }
         } finally {
             pending.remove(id)
         }
@@ -283,7 +289,10 @@ class WsClient(
                 val err = el["error"] as? JsonObject
                 if (err != null) {
                     deferred.completeExceptionally(
-                        RuntimeException(err["message"]?.jsonPrimitive?.contentOrNullSafe() ?: "rpc error")
+                        RpcException(
+                            err["code"]?.jsonPrimitive?.intOrNull ?: -1,
+                            err["message"]?.jsonPrimitive?.contentOrNullSafe() ?: "rpc error"
+                        )
                     )
                 } else {
                     deferred.complete(el["result"] ?: JsonObject(emptyMap()))

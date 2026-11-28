@@ -291,3 +291,15 @@ PopupProperties(focusable=false, dismissOnClickOutside=true).
 QA via phonedriver: /u /us /ust all land first-press, matches update live
 (140->60->3), space closes, send works, unknown-card renders.
 LESSON: QA typing bugs with phonedriver, never adb input text.
+
+## vc62 — EVERY slash command works (0.5.13-slashexec, 2026-11-28)
+Jeff: "make every single / command work correctly". Official smali (vei.smali:
+"slash.exec"+"command.dispatch") + live captures cracked the model:
+official sends slash.exec {command, session_id} -> renders {output} verbatim in a
+monospace card; skills/plugins return JSON-RPC 4018 -> command.dispatch
+{type:"skill", message} -> pill only, then a NORMAL agent turn with the scaffold
+message (server stores it display_kind=hidden; clone: sendPrompt(showUserRow=false)).
+Clone default branch now mirrors this exactly (120s RPC timeout for long commands;
+ANSI stripped; unknown commands stay client-side; WsClient gained RpcException(code)).
+QA on vc62 debug vs official: /context /insights /tools /stop /save /yolo /sherlock
+all render like official (line-for-line where comparable); unknown card intact.

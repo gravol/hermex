@@ -1624,6 +1624,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { ensureSlashCatalog(_state.value.chat.profile) }
     }
 
+    // TUI slash output can carry ANSI SGR sequences; the card renderer is plain text.
+    private val ansiRegex = Regex("\u001B\\[[;\\d]*[ -/]*[@-~]")
+    private fun stripAnsi(s: String) = ansiRegex.replace(s, "")
+
     private fun handleSlash(text: String, name: String) {
         val chat = _state.value.chat
         val uid = System.currentTimeMillis()
@@ -1663,9 +1667,63 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     com.gravol.hermesclone.util.SlashCommands.helpMarkdown(cat)
                 else "```\nCommand catalog unavailable.\n```"))
             }
-            // v1: every other catalog command (official maps them to client actions we
-            // have not ported yet) falls to the official unknown card. Gap tracked in NOTES.
-            else -> appendRows(pill(), out(com.gravol.hermesclone.util.SlashCommands.unknownMarkdown(name)))
+            // vc62: EVERY other catalog command now works like the official app —
+            // VERIFIED from official smali (vei.smali: "slash.exec"+"command.dispatch")
+            // and live /context capture 2026-11-28: official sends slash.exec
+            // {command, session_id} and renders the returned {output} verbatim in a
+            // monospace card; skill/plugin commands return JSON-RPC 4018 and the
+            // official falls back to command.dispatch {name, arg, session_id}.
+            else -> viewModelScope.launch {
+                val cmd = text.trim()
+                val base = cmd.removePrefix("/").trim()
+                val cmdName = base.substringBefore(' ')
+                val arg = base.substringAfter(' ', "")
+                // Unknown commands never hit the wire (official unknown card, VERIFIED vc57)
+                val cat = ensureSlashCatalog(chat.profile)
+                if (cat != null && !cat.commandCategories.containsKey("/${cmdName.lowercase()}")
+                    && cat.skills.none { it.first.equals("/$cmdName", ignoreCase = true) }) {
+                    appendRows(pill(), out(com.gravol.hermesclone.util.SlashCommands.unknownMarkdown(cmdName)))
+                    return@launch
+                }
+                val short = chat.shortId
+                if (short == null) {
+                    appendRows(pill(), out("```\nNo active session yet — send a message first.\n```"))
+                    return@launch
+                }
+                val params = { m: String -> buildJsonObject {
+                    if (m == "slash.exec") put("command", cmd) else { put("name", cmdName); put("arg", arg) }
+                    put("session_id", short)
+                    if (chat.profile.isNotBlank()) put("profile", chat.profile)
+                } }
+                val res = try {
+                    // compress/insights/retry can run long — 120s like the TUI, not 10s
+                    Result.success<JsonElement?>(ws!!.rpc("slash.exec", params("slash.exec"), 120_000))
+                } catch (ex: com.gravol.hermesclone.net.WsClient.RpcException) {
+                    if (ex.code == 4018) try {
+                        Result.success<JsonElement?>(ws!!.rpc("command.dispatch", params("command.dispatch"), 120_000))
+                    } catch (e2: Exception) { Result.failure(e2) }
+                    else Result.failure<JsonElement?>(ex)
+                } catch (ex: Exception) { Result.failure(ex) }
+                // VERIFIED official 2026-11-28 (/sherlock on 1.0.0-54): skill dispatch
+                // renders NOTHING but the pill, then runs a normal agent turn with the
+                // skill's scaffold message (server stores it display_kind=hidden).
+                val skillMsg = (res.getOrNull() as? JsonObject)
+                    ?.takeIf { (it["type"] as? JsonPrimitive)?.contentOrNull == "skill" }
+                    ?.get("message")?.jsonPrimitive?.contentOrNull
+                if (skillMsg != null) {
+                    appendRows(pill())
+                    sendPrompt(skillMsg, showUserRow = false)
+                    return@launch
+                }
+                val body = res.fold(
+                    onSuccess = { el ->
+                        val output = (el as? JsonObject)?.get("output")?.jsonPrimitive?.contentOrNull
+                        "```\n${stripAnsi(output ?: "(no output)")}\n```"
+                    },
+                    onFailure = { ex -> "```\n${ex.message ?: "command failed"}\n```" },
+                )
+                appendRows(pill(), out(body))
+            }
         }
     }
 
@@ -1678,6 +1736,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         text: String,
         truncateBeforeRowId: Long? = null,
         rebindIds: List<Long> = emptyList(),
+        // skill scaffold rows are hidden in the official transcript (display_kind=hidden)
+        showUserRow: Boolean = true,
     ) {
         if (text.isBlank()) return
         // vc57 (VERIFIED official 1.0.0-54): slash text is intercepted client-side BEFORE
@@ -1706,8 +1766,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (chat.sending) return
         _state.update { st -> st.copy(chat = st.chat.copy(
             sending = true,
-            messages = st.chat.messages + ChatMsg("u${System.currentTimeMillis()}", "user", text,
-                ts = System.currentTimeMillis() / 1000),
+            messages = st.chat.messages + if (showUserRow) listOf(
+                ChatMsg("u${System.currentTimeMillis()}", "user", text, ts = System.currentTimeMillis() / 1000))
+                else emptyList(),
         )) }
         viewModelScope.launch {
             runCatching {
