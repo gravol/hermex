@@ -255,3 +255,18 @@ labels padded to col 30, thousands-commaed. Data = session.usage RPC (server _ge
 shape) + roster message_count. Clone now intercepts "usage" and renders the same card
 (line-for-line dump match on the penguin test session). Remaining catalog commands
 (/stop /retry /title /save /context /insights ...) still fall to the unknown card.
+
+## vc59 — slash popup UX fixes (0.5.10-slashfix, 2026-11-28)
+Jeff: "impossible to use" — two real bugs, both reproduced on the test Pixel:
+1. Popup keyed off the FIRST word, so "/steer hello" kept the popup + full-screen
+   outside-tap catcher alive over the send button for the whole message. VERIFIED
+   official closes the popup the instant a space completes the command word.
+   Fix: slashOpen now requires text.none{isWhitespace}.
+2. Focusable Popup stole IME focus from the composer -> first keystroke after the
+   popup opened went to the popup window, read as "key closes menu, same key again
+   types it". Fix: PopupProperties(focusable=false); catcher Box still dismisses.
+3. Bonus reopen-loop: dismissal flag reset on every text change re-opened the popup
+   right after accepting a row. Fix: reset only when the TOKEN changes; accept paths
+   keep slashLastToken in sync.
+QA on vc59 debug: /steer popup -> space closes -> type arg -> send works -> composer
+clears; row-tap accept stays closed; keystrokes land live with popup open.

@@ -1601,12 +1601,21 @@ private fun ChatComposer(
     var slashItems by remember { mutableStateOf<List<com.gravol.hermesclone.util.SlashItem>>(emptyList()) }
     var slashReplaceFrom by remember { mutableIntStateOf(0) }
     var slashDismissed by remember { mutableStateOf(false) }
+    var slashLastToken by remember { mutableStateOf("") }
     // the "/" token under edit = first whitespace-delimited segment (position-0 command mode)
     val slashToken = text.takeWhile { !it.isWhitespace() }
-    val slashOpen = !slashDismissed && slashToken.startsWith("/") && slashToken.length >= 1 &&
-        slashItems.isNotEmpty() && enabled
+    // vc59 P1 fix (Jeff: "impossible to use"): VERIFIED on official 1.0.0-54 — the popup
+    // closes the instant a space completes the command word ("/steer " -> gone, stays gone
+    // while typing the argument). We used to keep it open whenever the FIRST word was a
+    // slash, so the outside-tap catcher sat over the send button for the whole message.
+    val slashOpen = !slashDismissed && slashToken.startsWith("/") &&
+        text.none { it.isWhitespace() } && slashItems.isNotEmpty() && enabled
     LaunchedEffect(text) {
-        slashDismissed = false
+        // vc59: reset dismissal only when the TOKEN changes — the old unconditional reset
+        // re-opened the popup right after accepting a row (token "/ste" -> "/steer"),
+        // which read as the flicker/reopen loop Jeff hit.
+        if (slashToken != slashLastToken) slashDismissed = false
+        slashLastToken = slashToken
         if (!slashToken.startsWith("/")) { slashItems = emptyList(); return@LaunchedEffect }
         delay(180) // official popup lands a beat after typing — debounce keeps WS quiet
         if (text.takeWhile { !it.isWhitespace() } != slashToken) return@LaunchedEffect
@@ -1618,10 +1627,17 @@ private fun ChatComposer(
         }
     }
     // vc52 popup lesson: PopupProperties has no onDismissRequest in this Compose —
-    // back + outside-tap catcher close it, and the dismissed flag resets on next text change.
+    // back + outside-tap catcher close it.
+    // vc59 P1 fix (Jeff: "I hit a key the menu goes away then I hit the key again its
+    // type"): a focusable Popup STEALS focus from the composer, so the first keystroke
+    // after it opens went to the popup window instead of the TextField. focusable=false
+    // keeps the IME glued to the composer; the catcher Box still handles outside taps.
     if (slashOpen) {
         BackHandler { slashDismissed = true }
-        androidx.compose.ui.window.Popup(alignment = Alignment.TopStart) {
+        androidx.compose.ui.window.Popup(
+            properties = androidx.compose.ui.window.PopupProperties(focusable = false),
+            alignment = Alignment.TopStart,
+        ) {
             Box(Modifier.fillMaxSize().clickable { slashDismissed = true })
         }
     }
@@ -1633,7 +1649,11 @@ private fun ChatComposer(
         return value.substring(0, rf) + row
     }
     fun acceptSlash(item: com.gravol.hermesclone.util.SlashItem) {
-        text = applyCompletionTo(text, item); slashDismissed = true
+        text = applyCompletionTo(text, item)
+        // keep slashLastToken in sync so the token-change reset in LaunchedEffect doesn't
+        // immediately re-open the popup under the just-accepted command (vc59)
+        slashLastToken = text.takeWhile { !it.isWhitespace() }
+        slashDismissed = true
     }
     fun submitCurrent() {
         val t = text.trim()
@@ -1646,7 +1666,9 @@ private fun ChatComposer(
             // VERIFIED 2026-11-28: the official mobile app swallows send forever while
             // its popup is open (infinite accept loop) — we deliberately avoid that trap.
             if (next != text && next.trimEnd() != text.trimEnd()) {
-                text = next; slashDismissed = true; return
+                text = next
+                slashLastToken = text.takeWhile { !it.isWhitespace() }
+                slashDismissed = true; return
             }
         }
         vm.sendPrompt(t)
