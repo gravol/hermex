@@ -382,3 +382,14 @@ a NO-OP with focused Gboard; focusManager.clearFocus() + InputMethodManager
 .hideSoftInputFromWindow(view.windowToken) works). Notifications "Open Android
 settings" now opens the app notification page. Persisted-but-inert (need theme
 system / notification pipeline / lock activity): everything else — honest state.
+
+## vc69/70 activation — the :9119 gotcha (2026-11-28)
+Clone/gateway traffic on :9119 is served by **hermes-dashboard.service**
+(`hermes dashboard --port 9119`, embeds the TUI gateway), NOT hermes-gateway.service
+(api_server :8650). `hermes gateway restart` does NOT reload WS-route code. For
+server-side clone changes: `systemctl --user restart hermes-dashboard`.
+voice.transcribe needed BOTH registrations: tui_gateway/methods_voice.py (stdio route)
+AND gateway/session_voice_transcribe.py wired into AuthorityConnection.handlers()
+(canonical WS route the clone uses). E2E VERIFIED: exact transcript over the wire;
+on-device round trip verified via "Didn't catch that" toast (speaker->mic loopback too
+quiet for whisper — transcript->composer path is the same code the toast path uses).
