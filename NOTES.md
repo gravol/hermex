@@ -417,3 +417,20 @@ Test Connection, tap opens app; this lineage never had FCM — docs/ntfy-deliver
 Pixel8 bench still DEBUG-signed vc77 (debug→release needs one uninstall — not done).
 Open: signing-key rotation decision; session deep-link, inline reply, turn-finished
 end-to-end, gateway publisher wiring — all explicitly not claimed in release notes.
+
+## vc78–vc83 — Chat notes + reply/fonts/themes RELEASED (0.5.34-chatnotes, 2026-11-29)
+Feature commit 784e944 on clone-parity (pushed, remote readback verified) on top of
+vc77 docs baseline 5eb9434. Release v0.5.34-chatnotes published: Latest, non-draft,
+non-prerelease, targets 784e944, asset app-release.apk (id 808932568, 20,495,521 B).
+Signed with the approved existing key for THIS release only (cert SHA-256
+fde07f5c…b4cb2c, verified equal to the downloaded v0.5.28-ntfy asset's signer —
+rotation still open). Local+downloaded APK sha256 006a815d…e7a7, byte-identical
+(work/nightly-final/release-evidence/). Tests 151, 0 fail/err/skip.
+Contents: notification routing + inline shade reply (exported=false service,
+authenticated gateway path, best-effort dedupe — no idempotency key upstream),
+per-chat overrides incl. retention fix, link previews + in-app browser with SSRF
+guards, memory notes from review.summary contract (live event not yet observed),
+20 fonts + 22 bundled TTFs with licenses, 11 built-in themes incl. Official.
+Honest limits live in the release notes. NOTE: feature commit is the release
+target; this paragraph is a later docs-only commit — release does not move.
+Pixel8 bench remains DEBUG-signed; debug→release switch needs one uninstall (not done).
