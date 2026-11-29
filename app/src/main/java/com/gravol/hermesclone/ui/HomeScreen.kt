@@ -508,6 +508,7 @@ private fun SessionChildRow(
     onRename: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    val treeColor = HmTreeLine
     Box {
     Row(
         modifier = Modifier
@@ -541,9 +542,9 @@ private fun SessionChildRow(
                 cubicTo(lx, cy - r / 2f, lx + r / 2f, cy, lx + r, cy)
                 lineTo(endX.coerceAtMost(lx + r + 14.dp.toPx()), cy)
             }
-            drawLine(HmTreeLine, androidx.compose.ui.geometry.Offset(lx, 0f),
+            drawLine(treeColor, androidx.compose.ui.geometry.Offset(lx, 0f),
                 androidx.compose.ui.geometry.Offset(lx, size.height), strokeWidth = stroke)
-            drawPath(path, HmTreeLine, style = Stroke(width = stroke))
+            drawPath(path, treeColor, style = Stroke(width = stroke))
         }
         Box(
             modifier = Modifier
@@ -609,7 +610,7 @@ private fun SessionContextMenu(
     DropdownMenu(
         expanded = opened,
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF0C1A3C),
+        containerColor = HmSurface,
         shape = RoundedCornerShape(14.dp),
         tonalElevation = 0.dp,
     ) {
@@ -631,6 +632,7 @@ private fun ContextItem(icon: androidx.compose.ui.graphics.vector.ImageVector, l
 
 @Composable
 private fun MoreSessionsRow(count: Int, loading: Boolean, onClick: () -> Unit) {
+    val treeColor = HmTreeLine
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -656,7 +658,7 @@ private fun MoreSessionsRow(count: Int, loading: Boolean, onClick: () -> Unit) {
                 cubicTo(lx, cy - r / 2f, lx + r / 2f, cy, lx + r, cy)
                 lineTo(lx + r + 14.dp.toPx(), cy)
             }
-            drawPath(path, HmTreeLine, style = Stroke(width = stroke))
+            drawPath(path, treeColor, style = Stroke(width = stroke))
         }
         Spacer(Modifier.width(12.dp))
         if (loading) {
@@ -690,7 +692,7 @@ private fun SearchPill(query: String, onQueryChange: (String) -> Unit, onClose: 
                 .weight(1f)
                 .height(52.dp)
                 .clip(RoundedCornerShape(26.dp))
-                .background(Color(0xFF16213F))
+                .background(HmSurface)
                 .padding(horizontal = 18.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -719,7 +721,7 @@ private fun SearchPill(query: String, onQueryChange: (String) -> Unit, onClose: 
             modifier = Modifier
                 .size(52.dp)
                 .clip(CircleShape)
-                .background(Color(0xFF16213F))
+                .background(HmSurface)
                 .clickable(onClick = onClose),
             contentAlignment = Alignment.Center,
         ) {
@@ -738,7 +740,7 @@ private fun FilterMenu(st: UiState, vm: AppViewModel, expanded: Boolean, onDismi
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF0C1A3C),
+        containerColor = HmSurface,
         shape = RoundedCornerShape(16.dp),
         tonalElevation = 0.dp,
         modifier = Modifier.width(268.dp),
@@ -961,7 +963,7 @@ private fun ArchivedRow(
         DropdownMenu(
             expanded = menuOpen,
             onDismissRequest = { menuOpen = false },
-            containerColor = Color(0xFF0C1A3C),
+            containerColor = HmSurface,
             shape = RoundedCornerShape(14.dp),
             tonalElevation = 0.dp,
         ) {
@@ -977,7 +979,7 @@ fun RenameDialog(current: String, onCancel: () -> Unit, onRename: (String) -> Un
     var text by remember { mutableStateOf(TextFieldValue(text = current, selection = TextRange(current.length))) }
     AlertDialog(
         onDismissRequest = onCancel,
-        containerColor = Color(0xFF101A33),
+        containerColor = HmSheetSurface,
         title = { Text("Rename conversation", color = HmTextPrimary, fontSize = 20.sp, fontWeight = FontWeight.SemiBold) },
         text = {
             Column {
@@ -1017,7 +1019,7 @@ private fun FilterSheet(st: UiState, vm: AppViewModel) {
     val projects = st.groups.values.flatMap { it.sessions }
         .groupBy { it.project }.entries.sortedByDescending { e -> e.value.size }
     androidx.compose.ui.window.Dialog(onDismissRequest = { vm.closeFilterSheet() }) {
-        Surface(color = Color(0xFF0C1A3C), shape = RoundedCornerShape(18.dp), tonalElevation = 0.dp) {
+        Surface(color = HmSurface, shape = RoundedCornerShape(18.dp), tonalElevation = 0.dp) {
             Column(Modifier.width(300.dp).padding(vertical = 10.dp)) {
                 Text(title, color = HmTextPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(start = 20.dp, top = 8.dp, bottom = 8.dp))
@@ -1080,8 +1082,8 @@ private fun SheetSwitch(icon: androidx.compose.ui.graphics.vector.ImageVector, l
         }
         Switch(checked = checked, onCheckedChange = onChecked,
             colors = androidx.compose.material3.SwitchDefaults.colors(
-                checkedTrackColor = HmLiveBlue, checkedThumbColor = Color.White,
-                uncheckedTrackColor = Color(0xFF2A3556), uncheckedThumbColor = Color(0xFF8A8AA6),
+                checkedTrackColor = HmLiveBlue, checkedThumbColor = HmOnAccent,
+                uncheckedTrackColor = HmRowHighlight, uncheckedThumbColor = HmTextMuted,
                 uncheckedBorderColor = Color.Transparent,
             ))
     }

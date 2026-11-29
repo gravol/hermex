@@ -92,7 +92,7 @@ private fun ToggleRow(label: String, desc: String, checked: Boolean, onChecked: 
         Switch(checked = checked, onCheckedChange = onChecked,
             colors = SwitchDefaults.colors(
                 checkedTrackColor = HmLiveBlue,
-                checkedThumbColor = Color.White,
+                checkedThumbColor = HmOnAccent,
                 uncheckedTrackColor = HmSurface,
                 uncheckedThumbColor = HmTextMuted,
                 uncheckedBorderColor = HmBorder,
@@ -104,146 +104,9 @@ private fun ToggleRow(label: String, desc: String, checked: Boolean, onChecked: 
 // Look & Feel (off-v50-lookfeel.png)
 // ---------------------------------------------------------------------------
 
-private val hmAccents = listOf(
-    "Hermes" to Color(0xFF8B5CF6),
-    "Blue" to Color(0xFF447CFF),
-    "Indigo" to Color(0xFF5B5BD6),
-    "Teal" to Color(0xFF4BDDC7),
-    "Green" to Color(0xFF66DD4B),
-    "Yellow" to Color(0xFFE8C547),
-    "Orange" to Color(0xFFE8884B),
-    "Red" to Color(0xFFE45B5B),
-    "Pink" to Color(0xFFE45B9A),
-    "Custom" to Color(0xFF3A3F55),
-)
-
 @Composable
-internal fun LookFeelSettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
-    // vc70: all controls persist via ClonePrefs (were render-only vc52)
-    val st by vm.state.collectAsStateWithLifecycle()
-    val cp = st.clonePrefs
-    val appearance = cp.appearance   // 0 System 1 Light 2 Dark
-    val accent = cp.accent
-    val lightBg = cp.lightBg
-    val darkBg = cp.darkBg
-    val textSize = cp.textSize
-    SettingsSubScreenScaffold("Look & Feel", onBack) { pad ->
-        Column(
-            Modifier.padding(pad).fillMaxSize()
-                .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-        ) {
-            SubSectionHeader("Appearance")
-            SettingCard {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("System", "Light", "Dark").forEachIndexed { i, label ->
-                        Box(
-                            Modifier.weight(1f).clip(RoundedCornerShape(20.dp))
-                                .background(if (appearance == i) HmRowHighlight else HmBackground)
-                                .border(1.dp, if (appearance == i) HmLiveBlue.copy(alpha = 0.6f)
-                                    else HmBorder.copy(alpha = 0.5f), RoundedCornerShape(20.dp))
-                                .clickable { vm.setClonePref("appearance", i) }
-                                .padding(vertical = 10.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(label, fontSize = 14.sp,
-                                color = if (appearance == i) HmLiveBlue else HmTextMuted)
-                        }
-                    }
-                }
-            }
-            SubSectionHeader("Accent")
-            SettingCard {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    hmAccents.chunked(5).forEach { row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            row.forEachIndexed { _, pair ->
-                                val idx = hmAccents.indexOf(pair)
-                                Column(horizontalAlignment = Alignment.CenterHorizontally,
-                                    modifier = Modifier.weight(1f)) {
-                                    Box(
-                                        Modifier.fillMaxWidth().height(40.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(pair.second)
-                                            .border(
-                                                if (accent == idx) 2.dp else 0.dp,
-                                                HmTextPrimary, RoundedCornerShape(12.dp),
-                                            )
-                                            .clickable { vm.setClonePref("accent", idx) },
-                                    )
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(pair.first, fontSize = 10.sp, color = HmTextMuted,
-                                        textAlign = TextAlign.Center)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            SubSectionHeader("Light Background")
-            SettingCard {
-                Row(Modifier.fillMaxWidth().padding(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    listOf("White" to Color(0xFFFFFFFF), "Paper White" to Color(0xFFF4EFE6))
-                        .forEachIndexed { i, (label, color) ->
-                            Box(
-                                Modifier.weight(1f).height(72.dp)
-                                    .clip(RoundedCornerShape(12.dp)).background(color)
-                                    .border(if (lightBg == i) 2.dp else 1.dp,
-                                        if (lightBg == i) HmLiveBlue else HmBorder.copy(alpha = 0.5f),
-                                        RoundedCornerShape(12.dp))
-                                    .clickable { vm.setClonePref("light_bg", i) },
-                                contentAlignment = Alignment.BottomStart,
-                            ) {
-                                Text(label, fontSize = 12.sp, color = Color(0xFF101024),
-                                    modifier = Modifier.padding(8.dp))
-                            }
-                        }
-                }
-            }
-            SubSectionHeader("Dark Background")
-            SettingCard {
-                Row(Modifier.fillMaxWidth().padding(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    listOf("Midnight" to Color(0xFF000022), "Black" to Color(0xFF000000),
-                        "Gray" to Color(0xFF1E1E24)).forEachIndexed { i, (label, color) ->
-                        Box(
-                            Modifier.weight(1f).height(72.dp)
-                                .clip(RoundedCornerShape(12.dp)).background(color)
-                                .border(if (darkBg == i) 2.dp else 1.dp,
-                                    if (darkBg == i) HmLiveBlue else HmBorder.copy(alpha = 0.5f),
-                                    RoundedCornerShape(12.dp))
-                                .clickable { vm.setClonePref("dark_bg", i) },
-                            contentAlignment = Alignment.BottomStart,
-                        ) {
-                            Text(label, fontSize = 12.sp, color = HmTextPrimary,
-                                modifier = Modifier.padding(8.dp))
-                        }
-                    }
-                }
-            }
-            SubSectionHeader("Font")
-            SettingCard {
-                SettingRow(Icons.Outlined.ChatBubbleOutline, "Typeface", "Nunito")
-            }
-            Text("A clear view of your conversations.", color = HmTextMuted, fontSize = 12.sp,
-                modifier = Modifier.padding(start = 4.dp, top = 6.dp))
-            SubSectionHeader("Text Size")
-            SettingCard {
-                SettingRow(Icons.Outlined.ChatBubbleOutline, "Choose text size", "Medium")
-                Slider(
-                    value = textSize, onValueChange = { vm.setClonePref("text_size", it) },
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    colors = SliderDefaults.colors(
-                        thumbColor = HmLiveBlue, activeTrackColor = HmLiveBlue,
-                        inactiveTrackColor = HmSurface,
-                    ),
-                )
-            }
-            Spacer(Modifier.height(24.dp))
-        }
-    }
-}
+internal fun LookFeelSettingsScreen(vm: AppViewModel, onBack: () -> Unit) =
+    AppearanceSettingsScreen(vm, onBack)
 
 // ---------------------------------------------------------------------------
 // Chat (off-v50-chatsettings(+2).png)

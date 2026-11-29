@@ -228,7 +228,7 @@ private fun GatewayRow(
 @Composable
 private fun fieldColors() = OutlinedTextFieldDefaults.colors(
     focusedBorderColor = HmPurple,
-    unfocusedBorderColor = Color(0xFF2A3A6E),
+    unfocusedBorderColor = HmBorder,
     focusedLabelColor = HmPurple,
     unfocusedLabelColor = HmTextMuted,
     cursorColor = HmPurple,

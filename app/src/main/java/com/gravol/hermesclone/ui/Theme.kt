@@ -1,110 +1,116 @@
 package com.gravol.hermesclone.ui
 
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Typography
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.runtime.Composable
+import android.app.Activity
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.Font
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.font.FontVariation
+import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import com.gravol.hermesclone.R
+import com.gravol.hermesclone.model.*
+import com.gravol.hermesclone.state.ClonePrefs
 
-// Palette sampled PIXEL-FROM-THE-OFFICIAL-APK screenshots (01-launch / 15-turn):
-// bg #000022, warm-white text #F4F1EB, warm-gray muted #ABA9A5, live blue #447CFF
-// (session dots + "Working"), purple #8B5CF6 (avatars, title pill), circle/pill bg
-// #0C1A3C, user bubble #272740, mic circle #172D62, tree line #302F47.
-val HmBackground = Color(0xFF000022)
-val HmSurface = Color(0xFF0C1A3C)
-val HmRowHighlight = Color(0xFF1D2761)
-val HmPurple = Color(0xFF8B5CF6)
+val LocalAppPalette = staticCompositionLocalOf { resolvePalette(dark = true) }
+private val LocalAppFont = staticCompositionLocalOf { NunitoFamily }
+
+// All shared tokens resolve through one immutable palette. Unlike global mutable
+// colors, CompositionLocal also scopes nested/live previews without leaking state.
+val HmBackground: Color @Composable @ReadOnlyComposable get() = Color(LocalAppPalette.current.background)
+val HmSurface: Color @Composable @ReadOnlyComposable get() = Color(LocalAppPalette.current.surface)
+val HmSheetSurface: Color @Composable @ReadOnlyComposable get() = Color(LocalAppPalette.current.card)
+val HmUserBubble: Color @Composable @ReadOnlyComposable get() = Color(LocalAppPalette.current.bubble)
+val HmTextPrimary: Color @Composable @ReadOnlyComposable get() = Color(LocalAppPalette.current.text)
+val HmTextMuted: Color @Composable @ReadOnlyComposable get() = Color(LocalAppPalette.current.muted)
+val HmPurple: Color @Composable @ReadOnlyComposable get() = Color(LocalAppPalette.current.accent)
+val HmLiveBlue: Color @Composable @ReadOnlyComposable get() = Color(LocalAppPalette.current.action)
+val HmOnAccent: Color @Composable @ReadOnlyComposable get() = Color(textOn(LocalAppPalette.current.action))
+val HmBorder: Color @Composable @ReadOnlyComposable get() = Color(LocalAppPalette.current.border)
+val HmCardBorder: Color @Composable @ReadOnlyComposable get() = HmBorder
+val HmTreeLine: Color @Composable @ReadOnlyComposable get() = Color(LocalAppPalette.current.tree)
+val HmRowHighlight: Color @Composable @ReadOnlyComposable get() = Color(LocalAppPalette.current.highlight)
+val HmToolPill: Color @Composable @ReadOnlyComposable get() = HmSurface
+val HmTurnPill: Color @Composable @ReadOnlyComposable get() = Color(LocalAppPalette.current.turn)
+val HmStopCircle: Color @Composable @ReadOnlyComposable get() = Color(LocalAppPalette.current.stop)
+val HmStopSquare: Color @Composable @ReadOnlyComposable get() = HmTextPrimary
+val HmTableHeader: Color @Composable @ReadOnlyComposable get() = Color(LocalAppPalette.current.tableHeader)
+val HmTableBody: Color @Composable @ReadOnlyComposable get() = Color(LocalAppPalette.current.tableBody)
+val HmAccentCircle: Color @Composable @ReadOnlyComposable get() = HmRowHighlight
+val HmDanger: Color @Composable @ReadOnlyComposable get() = if (LocalAppPalette.current.dark) Color(0xFFFF6B6B) else Color(0xFFB3261E)
+// Semantic/status and character colors do not change with the UI accent.
 val HmGreen = Color(0xFF66DD4B)
 val HmTeal = Color(0xFF4BDDC7)
-val HmLiveBlue = Color(0xFF447CFF)
-val HmTextPrimary = Color(0xFFF4F1EB)
-val HmTextMuted = Color(0xFFABA9A5)
-val HmDanger = Color(0xFFFF6B6B)
-val HmUserBubble = Color(0xFF272740)
-val HmToolPill = Color(0xFF0C1A3C)
-// pixel-sampled from official 2026-11-24: collapsed-turn pill bg + check circle
-val HmTurnPill = Color(0xFF17313F)
 val HmTurnCheck = Color(0xFF29A551)
-val HmBorder = Color(0xFF2A3A6A)
-val HmTreeLine = Color(0xFF2C3A57)
-val HmAccentCircle = Color(0xFF172D62)
-// vc49 parity pass (2026-11-26): stop circle sampled #402B43 with a cream square glyph;
-// markdown table card header #131331 / body #070727 (from official shots-tour-2026-11-26).
-val HmStopCircle = Color(0xFF402B43)
-val HmStopSquare = Color(0xFFF4F1EB)
-val HmTableHeader = Color(0xFF131331)
-val HmTableBody = Color(0xFF070727)
+val avatarPalette = listOf(Color(0xFF8B5CF6), HmTeal, HmGreen, Color(0xFF5B8DEF), Color(0xFFE45B9A))
 
-// Official default font setting: "Rounded — Nunito, soft rounded shapes · Default"
-// (enum c30 in decompiled sources; default constant c30.o).
-// Nunito is a variable font whose default wght axis is 200, not 400.
-// Declare each requested weight explicitly; family names alone retain ExtraLight.
 @OptIn(ExperimentalTextApi::class)
-val HmFontFamily = FontFamily(
-    *listOf(400, 500, 600, 700, 800, 900).flatMap { w ->
-        listOf(
-            Font(R.font.nunito, weight = FontWeight(w),
-                variationSettings = FontVariation.Settings(FontVariation.weight(w))),
-            Font(R.font.nunito_italic, weight = FontWeight(w), style = FontStyle.Italic,
-                variationSettings = FontVariation.Settings(FontVariation.weight(w))),
-        )
-    }.toTypedArray(),
+private val NunitoFamily = FontFamily(
+    *listOf(400, 500, 600, 700, 800, 900).flatMap { w -> listOf(
+        Font(R.font.nunito, weight = FontWeight(w), variationSettings = FontVariation.Settings(FontVariation.weight(w))),
+        Font(R.font.nunito_italic, weight = FontWeight(w), style = FontStyle.Italic,
+            variationSettings = FontVariation.Settings(FontVariation.weight(w))),
+    ) }.toTypedArray(),
 )
-// Sheet/card fill measured from installed official vc49 at density 356.
-// Composer retains its independently sampled blue surface (HmSurface).
-val HmSheetSurface = Color(0xFF12123A)
-val HmCardBorder = Color(0xFF29294C)
+val HmFontFamily: FontFamily @Composable @ReadOnlyComposable get() = LocalAppFont.current
 
-// This material3 version has no Typography(defaultFontFamily=...), so every slot
-// carries Nunito explicitly — Text() defaults then inherit it.
-private val hmType = TextStyle(fontFamily = HmFontFamily)
-private val HmTypography = Typography(
-    displayLarge = hmType, displayMedium = hmType, displaySmall = hmType,
-    headlineLarge = hmType, headlineMedium = hmType, headlineSmall = hmType,
-    titleLarge = TextStyle(fontFamily = HmFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 22.sp),
-    titleMedium = TextStyle(fontFamily = HmFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 17.sp),
-    titleSmall = TextStyle(fontFamily = HmFontFamily, fontWeight = FontWeight.Medium, fontSize = 14.sp),
-    bodyLarge = TextStyle(fontFamily = HmFontFamily, fontSize = 16.sp),
-    bodyMedium = TextStyle(fontFamily = HmFontFamily, fontSize = 15.sp),
-    bodySmall = TextStyle(fontFamily = HmFontFamily, fontSize = 13.sp, color = HmTextMuted),
-    labelLarge = TextStyle(fontFamily = HmFontFamily, fontWeight = FontWeight.Medium, fontSize = 14.sp),
-    labelMedium = TextStyle(fontFamily = HmFontFamily, fontSize = 12.sp),
-    labelSmall = TextStyle(fontFamily = HmFontFamily, fontSize = 11.sp, color = HmTextMuted),
-)
-
-val avatarPalette = listOf(HmPurple, HmTeal, HmGreen, Color(0xFF5B8DEF), Color(0xFFE45B9A))
-
-private val HmColors = darkColorScheme(
-    primary = HmPurple,
-    onPrimary = Color.White,
-    secondary = HmTeal,
-    onSecondary = HmBackground,
-    tertiary = HmGreen,
-    background = HmBackground,
-    onBackground = HmTextPrimary,
-    surface = HmSurface,
-    onSurface = HmTextPrimary,
-    surfaceVariant = HmRowHighlight,
-    onSurfaceVariant = HmTextMuted,
-    error = HmDanger,
-    onError = Color.White,
-    outline = HmBorder,
-)
+private fun typography(font: FontFamily): Typography {
+    val base = TextStyle(fontFamily = font)
+    return Typography(
+        displayLarge = base, displayMedium = base, displaySmall = base,
+        headlineLarge = base, headlineMedium = base, headlineSmall = base,
+        titleLarge = base.copy(fontWeight = FontWeight.SemiBold, fontSize = 22.sp),
+        titleMedium = base.copy(fontWeight = FontWeight.SemiBold, fontSize = 17.sp),
+        titleSmall = base.copy(fontWeight = FontWeight.Medium, fontSize = 14.sp),
+        bodyLarge = base.copy(fontSize = 16.sp), bodyMedium = base.copy(fontSize = 15.sp), bodySmall = base.copy(fontSize = 13.sp),
+        labelLarge = base.copy(fontWeight = FontWeight.Medium, fontSize = 14.sp),
+        labelMedium = base.copy(fontSize = 12.sp), labelSmall = base.copy(fontSize = 11.sp),
+    )
+}
 
 @Composable
-fun HermesCloneTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = HmColors,
-        typography = HmTypography,
-        content = content,
-    )
+fun HermesCloneTheme(prefs: ClonePrefs = ClonePrefs(), content: @Composable () -> Unit) {
+    val systemDark = isSystemInDarkTheme()
+    val dark = isDarkAppearance(prefs.appearance, systemDark)
+    val palette = remember(prefs.appearance, prefs.accent, prefs.darkBg, prefs.lightBg,
+        prefs.darkColors, prefs.lightColors, dark) {
+        resolvePalette(dark, prefs.accent, if (dark) prefs.darkBg else prefs.lightBg,
+            if (dark) prefs.darkColors else prefs.lightColors)
+    }
+    val font = remember(prefs.typeface) { when (prefs.typeface) {
+        1 -> FontFamily.SansSerif; 2 -> FontFamily.Serif; 3 -> FontFamily.Monospace; else -> NunitoFamily
+    } }
+    val type = remember(font) { typography(font) }
+    val oldDensity = LocalDensity.current
+    val density = Density(oldDensity.density, oldDensity.fontScale * appearanceScale(prefs.textSize))
+    val view = LocalView.current
+    SideEffect {
+        (view.context as? Activity)?.window?.let { window ->
+            WindowCompat.getInsetsController(window, view).apply {
+                isAppearanceLightStatusBars = !dark
+                isAppearanceLightNavigationBars = !dark
+            }
+        }
+    }
+    CompositionLocalProvider(LocalAppPalette provides palette, LocalAppFont provides font, LocalDensity provides density) {
+        val colors = (if (dark) darkColorScheme() else lightColorScheme()).copy(
+            primary = HmLiveBlue, onPrimary = HmOnAccent, primaryContainer = HmRowHighlight,
+            onPrimaryContainer = HmTextPrimary, secondary = HmPurple, onSecondary = Color(textOn(palette.accent)),
+            secondaryContainer = HmRowHighlight, onSecondaryContainer = HmTextPrimary,
+            background = HmBackground, onBackground = HmTextPrimary,
+            surface = HmSheetSurface, onSurface = HmTextPrimary,
+            surfaceVariant = HmSurface, onSurfaceVariant = HmTextMuted,
+            surfaceContainer = HmSheetSurface, surfaceContainerHigh = HmSheetSurface,
+            surfaceContainerHighest = HmSurface, surfaceContainerLow = HmSheetSurface,
+            surfaceContainerLowest = HmBackground, surfaceBright = HmSurface, surfaceDim = HmBackground,
+            inverseSurface = HmSurface, inverseOnSurface = HmTextPrimary,
+            outline = HmBorder, outlineVariant = HmBorder, error = HmDanger,
+        )
+        MaterialTheme(colorScheme = colors, typography = type, content = content)
+    }
 }

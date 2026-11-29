@@ -170,7 +170,7 @@ private fun SessionToggle(icon: ImageVector, label: String, description: String,
         }
         Spacer(Modifier.width(16.dp))
         Switch(checked, onChange, colors = SwitchDefaults.colors(
-            checkedThumbColor = HmTextPrimary, checkedTrackColor = HmLiveBlue,
+            checkedThumbColor = HmOnAccent, checkedTrackColor = HmLiveBlue,
             uncheckedThumbColor = HmTextMuted, uncheckedTrackColor = Color.Transparent,
             uncheckedBorderColor = HmTextMuted))
     }
@@ -190,7 +190,7 @@ private fun ContextSummary(context: ContextUsage?, loading: Boolean) {
         Text("${context.percent}%", color = HmTextPrimary, fontSize = 16.sp)
     }
     Spacer(Modifier.height(6.dp))
-    Row(Modifier.fillMaxWidth().height(10.dp).clip(CircleShape).background(Color(0xFF242447))) {
+    Row(Modifier.fillMaxWidth().height(10.dp).clip(CircleShape).background(HmCardBorder)) {
         // Official vc49 uses equal category dots, not proportional token segments.
         context.categories.filter { it.tokens > 0 }.forEach { cat ->
             Box(Modifier.size(10.dp).clip(CircleShape).background(categoryColor(cat)))

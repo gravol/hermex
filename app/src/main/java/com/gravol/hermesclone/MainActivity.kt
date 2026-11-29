@@ -42,8 +42,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            HermesCloneTheme {
-                val st by vm.state.collectAsStateWithLifecycle()
+            val st by vm.state.collectAsStateWithLifecycle()
+            HermesCloneTheme(prefs = st.clonePrefs) {
                 var showSwitcher by rememberSaveable { mutableStateOf(false) }
                 var showSettings by rememberSaveable { mutableStateOf(false) }
                 val disconnected = st.phase == ConnPhase.DISCONNECTED

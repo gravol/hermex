@@ -80,6 +80,9 @@ data class ClonePrefs(
     val lightBg: Int = 0,
     val darkBg: Int = 0,
     val textSize: Float = 0.5f,
+    val typeface: Int = 0,
+    val darkColors: String = "",
+    val lightColors: String = "",
     val chatStyle: Int = 0,
     val dismissKb: Boolean = false,
     val workspaceLoc: Boolean = true,
@@ -306,6 +309,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             lightBg = p.getInt("cp_light_bg", 0),
             darkBg = p.getInt("cp_dark_bg", 0),
             textSize = p.getFloat("cp_text_size", 0.5f),
+            typeface = p.getInt("cp_typeface", 0),
+            darkColors = p.getString("cp_dark_colors", "") ?: "",
+            lightColors = p.getString("cp_light_colors", "") ?: "",
             chatStyle = p.getInt("cp_chat_style", 0),
             dismissKb = p.getBoolean("cp_dismiss_kb", false),
             workspaceLoc = p.getBoolean("cp_workspace_loc", true),
@@ -328,6 +334,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 is Int -> putInt("cp_$key", value)
                 is Boolean -> putBoolean("cp_$key", value)
                 is Float -> putFloat("cp_$key", value)
+                is String -> putString("cp_$key", value)
             }
         }.apply()
         _state.update { st ->
@@ -338,6 +345,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 "light_bg" -> c.copy(lightBg = value as Int)
                 "dark_bg" -> c.copy(darkBg = value as Int)
                 "text_size" -> c.copy(textSize = value as Float)
+                "typeface" -> c.copy(typeface = value as Int)
+                "dark_colors" -> c.copy(darkColors = value as String)
+                "light_colors" -> c.copy(lightColors = value as String)
                 "chat_style" -> c.copy(chatStyle = value as Int)
                 "dismiss_kb" -> c.copy(dismissKb = value as Boolean)
                 "workspace_loc" -> c.copy(workspaceLoc = value as Boolean)
@@ -354,6 +364,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 else -> c
             })
         }
+    }
+
+    /** Device-local appearance only; never changes gateway/profile configuration. */
+    fun setAppearanceColor(dark: Boolean, role: String, hex: String?) {
+        require(role in com.gravol.hermesclone.model.appearanceRoles)
+        val c = _state.value.clonePrefs
+        val values = com.gravol.hermesclone.model.themeOverrides(if (dark) c.darkColors else c.lightColors).toMutableMap()
+        if (hex == null) values.remove(role) else {
+            val color = requireNotNull(com.gravol.hermesclone.model.parseThemeColor(hex))
+            values[role] = com.gravol.hermesclone.model.themeHex(color)
+        }
+        setClonePref(if (dark) "dark_colors" else "light_colors",
+            com.gravol.hermesclone.model.encodeThemeOverrides(values))
+    }
+
+    fun resetAppearance(officialDark: Boolean = false) {
+        localPrefs.edit().putInt("cp_appearance", if (officialDark) 2 else 0)
+            .putInt("cp_accent", 0).putInt("cp_light_bg", 0).putInt("cp_dark_bg", 0)
+            .putInt("cp_typeface", 0).putFloat("cp_text_size", 0.5f)
+            .putString("cp_dark_colors", "").putString("cp_light_colors", "").apply()
+        _state.update { it.copy(clonePrefs = it.clonePrefs.copy(
+            appearance = if (officialDark) 2 else 0, accent = 0, lightBg = 0, darkBg = 0,
+            typeface = 0, textSize = 0.5f, darkColors = "", lightColors = "")) }
     }
 
     fun openChatSettings(open: Boolean) {

@@ -61,7 +61,7 @@ import com.gravol.hermesclone.state.AppViewModel
 /**
  * Official settings screen (v1.0.0-49, off-v50-settings.png 2026-11-27):
  * circular back + "Settings", grouped cards:
- *  [CONTINUE WITH NOUS banner — art left, centered caps text, chevron right]
+ *  Nous promotional banner intentionally omitted.
  *  Agents <n> | Self-Hosted Instances <n>
  *  Notifications | Security Off
  *  Look & Feel System | Chat Standard
@@ -124,26 +124,6 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit, onOpenGateways: () -> U
                 .padding(horizontal = 16.dp).padding(top = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            // CONTINUE WITH NOUS banner (off-v50-settings.png: art left, CENTERED caps
-            // title, chevron right). Art is a placeholder — no bundled Nous artwork.
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(HmSurface)
-                    .clickable { /* TODO: Nous account connect */ }
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF1B2540)))
-                Text("CONTINUE WITH NOUS", color = HmTextPrimary, fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium, textAlign = TextAlign.Center,
-                    modifier = Modifier.weight(1f))
-                Spacer(Modifier.width(10.dp))
-                Icon(Icons.Outlined.ArrowForwardIos, null, tint = HmTextPrimary,
-                    modifier = Modifier.size(14.dp))
-            }
-
             SettingCard {
                 SettingRow(Icons.Outlined.Groups, "Agents", st.profiles.size.toString(),
                     onClick = { page = SettingsPage.AGENTS })
@@ -161,7 +141,7 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit, onOpenGateways: () -> U
             }
 
             SettingCard {
-                SettingRow(Icons.Outlined.Palette, "Look & Feel", "System",
+                SettingRow(Icons.Outlined.Palette, "Look & Feel", listOf("System", "Light", "Dark")[st.clonePrefs.appearance.coerceIn(0, 2)],
                     onClick = { page = SettingsPage.LOOK_FEEL })
                 SettingDivider()
                 SettingRow(Icons.Outlined.ChatBubbleOutline, "Chat", "Standard",

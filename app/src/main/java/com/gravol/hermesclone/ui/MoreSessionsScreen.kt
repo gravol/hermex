@@ -261,12 +261,12 @@ private fun MoreSessionRow(
                 Modifier.size(24.dp).clip(CircleShape)
                     .background(if (selected) HmLiveBlue else Color.Transparent)
                     .then(
-                        if (!selected) Modifier.border(2.dp, Color(0xFF8A8AA6), CircleShape)
+                        if (!selected) Modifier.border(2.dp, HmTextMuted, CircleShape)
                         else Modifier
                     ),
                 contentAlignment = Alignment.Center,
             ) {
-                if (selected) Icon(Icons.Filled.Check, null, tint = Color.White,
+                if (selected) Icon(Icons.Filled.Check, null, tint = HmOnAccent,
                     modifier = Modifier.size(15.dp))
             }
             Spacer(Modifier.width(14.dp))
@@ -306,7 +306,7 @@ private fun MoreFilterSheet(
     if (title == "Filter") {
         androidx.compose.ui.window.Dialog(onDismissRequest = { vm.moreSessionsFilterSheet(null) }) {
             androidx.compose.material3.Surface(
-                color = Color(0xFF0C1A3C), shape = RoundedCornerShape(18.dp), tonalElevation = 0.dp,
+                color = HmSurface, shape = RoundedCornerShape(18.dp), tonalElevation = 0.dp,
             ) {
                 Column(Modifier.width(300.dp).padding(vertical = 12.dp)) {
                     Text("Filter", color = HmTextPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
@@ -341,7 +341,7 @@ private fun MoreFilterSheet(
         // Show / Project submenus reuse the home sheet dialog styling
         androidx.compose.ui.window.Dialog(onDismissRequest = { vm.moreSessionsFilterSheet("Filter") }) {
             androidx.compose.material3.Surface(
-                color = Color(0xFF0C1A3C), shape = RoundedCornerShape(18.dp), tonalElevation = 0.dp,
+                color = HmSurface, shape = RoundedCornerShape(18.dp), tonalElevation = 0.dp,
             ) {
                 Column(Modifier.width(300.dp).padding(vertical = 10.dp)) {
                     Text(title, color = HmTextPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
@@ -409,8 +409,8 @@ private fun SheetSwitch2(
         }
         Switch(checked = checked, onCheckedChange = onChecked,
             colors = SwitchDefaults.colors(
-                checkedTrackColor = HmLiveBlue, checkedThumbColor = Color.White,
-                uncheckedTrackColor = Color(0xFF2A3556), uncheckedThumbColor = Color(0xFF8A8AA6),
+                checkedTrackColor = HmLiveBlue, checkedThumbColor = HmOnAccent,
+                uncheckedTrackColor = HmRowHighlight, uncheckedThumbColor = HmTextMuted,
                 uncheckedBorderColor = Color.Transparent,
             ))
     }
@@ -443,7 +443,7 @@ private fun SearchPillPublic(
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Row(
             Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(26.dp))
-                .background(Color(0xFF16213F)).padding(horizontal = 18.dp),
+                .background(HmSurface).padding(horizontal = 18.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(Icons.Outlined.Search, null, tint = HmTextMuted, modifier = Modifier.size(20.dp))
@@ -465,7 +465,7 @@ private fun SearchPillPublic(
         }
         Spacer(Modifier.width(12.dp))
         Box(
-            Modifier.size(52.dp).clip(CircleShape).background(Color(0xFF16213F)).clickable(onClick = onClose),
+            Modifier.size(52.dp).clip(CircleShape).background(HmSurface).clickable(onClick = onClose),
             contentAlignment = Alignment.Center,
         ) {
             Icon(Icons.Outlined.Close, "close search", tint = HmTextPrimary, modifier = Modifier.size(22.dp))

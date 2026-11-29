@@ -625,7 +625,7 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
     if (chat.regenerateDialog) {
         AlertDialog(
             onDismissRequest = { vm.openRegenerateDialog(false) },
-            containerColor = Color(0xFF101A33),
+            containerColor = HmSheetSurface,
             title = { Text("Regenerate this reply?", color = HmTextPrimary, fontSize = 20.sp,
                 fontWeight = FontWeight.SemiBold) },
             text = { Text("The reply is replaced with a new answer.",
@@ -645,7 +645,7 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
     if (st.deleteDialog && chat.row != null) {
         AlertDialog(
             onDismissRequest = { vm.closeDeleteDialog() },
-            containerColor = Color(0xFF101A33),
+            containerColor = HmSheetSurface,
             title = { Text("Delete this conversation?", color = HmTextPrimary, fontSize = 20.sp,
                 fontWeight = FontWeight.SemiBold) },
             text = { Text("Its transcript is removed from the server. Archiving keeps it.",
@@ -781,8 +781,8 @@ private fun ToggleLine(label: String, desc: String, checked: Boolean, onChecked:
         }
         Switch(checked = checked, onCheckedChange = onChecked,
             colors = androidx.compose.material3.SwitchDefaults.colors(
-                checkedTrackColor = HmLiveBlue, checkedThumbColor = Color.White,
-                uncheckedTrackColor = Color(0xFF2A3556), uncheckedThumbColor = Color(0xFF8A8AA6),
+                checkedTrackColor = HmLiveBlue, checkedThumbColor = HmOnAccent,
+                uncheckedTrackColor = HmRowHighlight, uncheckedThumbColor = HmTextMuted,
                 uncheckedBorderColor = Color.Transparent,
             ))
     }
@@ -1247,9 +1247,9 @@ private fun MessageRow(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                        contentDescription = null, tint = Color(0xFF8A8AA6), modifier = Modifier.size(16.dp))
+                        contentDescription = null, tint = HmTextMuted, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Thought", color = Color(0xFF8A8AA6), fontSize = 13.sp)
+                    Text("Thought", color = HmTextMuted, fontSize = 13.sp)
                 }
                 AnimatedVisibility(visible = open) {
                     if (thinking) {
@@ -1260,7 +1260,7 @@ private fun MessageRow(
                         ) {
                             Text(
                                 msg.reasoning,
-                                color = Color(0xFF8A8AA6), fontSize = 12.sp, fontStyle = FontStyle.Italic,
+                                color = HmTextMuted, fontSize = 12.sp, fontStyle = FontStyle.Italic,
                             )
                         }
                         LaunchedEffect(msg.reasoning.length) {
@@ -1269,7 +1269,7 @@ private fun MessageRow(
                     } else {
                         Text(
                             msg.reasoning,
-                            color = Color(0xFF8A8AA6), fontSize = 12.sp, fontStyle = FontStyle.Italic,
+                            color = HmTextMuted, fontSize = 12.sp, fontStyle = FontStyle.Italic,
                             modifier = Modifier.padding(start = 20.dp, bottom = 4.dp),
                         )
                     }
@@ -1724,7 +1724,7 @@ private fun ChatComposer(
                     Modifier
                         .width(188.dp)
                         .clip(RoundedCornerShape(18.dp))
-                        .background(Color(0xFF0C1A3C))
+                        .background(HmSurface)
                         .padding(vertical = 10.dp),
                 ) {
                     val rows = listOf(
@@ -1968,7 +1968,7 @@ private fun ChatComposer(
                             running -> "Queue a message..."
                             else -> "Message $agentName…"
                         },
-                            color = Color(0xFF6C6F7B), fontSize = 15.sp)
+                            color = HmTextMuted, fontSize = 15.sp)
                     },
                     // official queues via the keyboard's send action while a turn runs
                     // (the in-pill button is the stop square, so Enter is the queue key).
@@ -2061,7 +2061,7 @@ private fun ChatComposer(
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = "Send",
-                            tint = Color.White, modifier = Modifier.size(19.dp))
+                            tint = HmOnAccent, modifier = Modifier.size(19.dp))
                     }
                 } else {
                     // vc69: composer dictation — idle blue mic starts a capture; while
@@ -2091,7 +2091,7 @@ private fun ChatComposer(
                             contentAlignment = Alignment.Center,
                         ) {
                             CircularProgressIndicator(
-                                color = Color.White, strokeWidth = 2.5.dp,
+                                color = HmOnAccent, strokeWidth = 2.5.dp,
                                 modifier = Modifier.size(20.dp))
                         }
                         DictationPhase.IDLE -> Box(
@@ -2103,7 +2103,7 @@ private fun ChatComposer(
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(Icons.Filled.Mic, contentDescription = "Start dictation",
-                                tint = Color.White, modifier = Modifier.size(20.dp))
+                                tint = HmOnAccent, modifier = Modifier.size(20.dp))
                         }
                     }
                 }

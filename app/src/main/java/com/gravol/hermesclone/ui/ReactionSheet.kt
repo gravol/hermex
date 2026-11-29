@@ -115,7 +115,7 @@ fun ReactionSheet(
         }
     }
     BasicAlertDialog(onDismissRequest = onDismiss) {
-        Surface(color = Color(0xFF101A33), shape = RoundedCornerShape(20.dp), tonalElevation = 0.dp) {
+        Surface(color = HmSheetSurface, shape = RoundedCornerShape(20.dp), tonalElevation = 0.dp) {
             Column(Modifier.width(340.dp)) {
                 // Cancel (left) + centered title — official chrome copy
                 Box(Modifier.fillMaxWidth().padding(top = 14.dp, start = 10.dp, end = 10.dp)) {
@@ -131,7 +131,7 @@ fun ReactionSheet(
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0xFF0C1A3C))
+                        .background(HmSurface)
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {

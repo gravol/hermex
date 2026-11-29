@@ -68,8 +68,8 @@ import com.gravol.hermesclone.util.ArtifactKind
 // "Open source conversation" button. Data source: client-side transcript scan
 // (ArtifactExtractor mirrors the official defpackage.oc0 scanner).
 
-private val ArtSearchFill = Color(0xFF141D36)
-private val ArtRowIcon = Color(0xFF8B96AD)
+private val ArtSearchFill: Color @Composable get() = HmSurface
+private val ArtRowIcon: Color @Composable get() = HmTextMuted
 
 @Composable
 fun ArtifactsScreen(st: UiState, vm: AppViewModel, onBack: () -> Unit) {
