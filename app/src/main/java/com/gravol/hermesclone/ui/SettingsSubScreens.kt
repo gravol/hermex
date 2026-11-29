@@ -40,16 +40,20 @@ import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Window
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,7 +67,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.platform.LocalContext
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import com.gravol.hermesclone.state.AppViewModel
+import kotlinx.coroutines.launch
 
 // ---------------------------------------------------------------------------
 // vc52 RENDER-ONLY ports of the official v1.0.0-49 settings sub-screens.
@@ -234,12 +241,23 @@ internal fun ChatSettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
 
 // ---------------------------------------------------------------------------
 // Notifications (off-v50-notifications.png)
+//
+// vc77 TRANSPORT POLICY (intentional — do not "restore" native push):
+// This clone lineage NEVER contained Nous/FCM native push — no Firebase dependency,
+// FirebaseMessagingService, token registration or push receiver has ever existed in
+// this repo (verified audit: work/notification-ntfy-plan.md §1; the official
+// ai.nousresearch.hermes.mobile app is a separate product where push lives, and it is
+// untouched). Background delivery here is ntfy-ONLY, via the app's own subscription
+// service configured below: fail closed, user-entered server/topics, no compiled-in
+// defaults, no public-topic fallback. The category toggles gate ONLY topics the user
+// explicitly assigned (`topic=category` in the Topics field); generic topics are
+// delivered ungated and honestly labelled.
 // ---------------------------------------------------------------------------
 
 @Composable
 internal fun NotificationsSettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
-    // vc70: persisted (clone has no local notification pipeline yet — values are stored
-    // for it; "Open Android settings" now actually opens the app's notification page).
+    // vc70: persisted. Since vc77 the category toggles have a real consumer — the ntfy
+    // subscription service gates category-assigned topics on these cp_notif_* values.
     val st by vm.state.collectAsStateWithLifecycle()
     val cp = st.clonePrefs
     val agentReplies = cp.notifAgentReplies
@@ -272,15 +290,20 @@ internal fun NotificationsSettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
                         })
                 }
             }
+            NtfyDeliverySection(vm)
             SubSectionHeader("Categories on This Device")
             SettingCard {
-                ToggleRow("Agent Replies", "", agentReplies) { vm.setClonePref("notif_agent", it) }
+                ToggleRow("Agent Replies", "Applies to topics assigned category=agent.",
+                    agentReplies) { vm.setClonePref("notif_agent", it) }
                 SettingDivider()
-                ToggleRow("Approvals & Questions", "", approvals) { vm.setClonePref("notif_approvals", it) }
+                ToggleRow("Approvals & Questions", "Applies to topics assigned category=approvals.",
+                    approvals) { vm.setClonePref("notif_approvals", it) }
                 SettingDivider()
-                ToggleRow("Automations & Deliveries", "", automations) { vm.setClonePref("notif_automations", it) }
+                ToggleRow("Automations & Deliveries", "Applies to topics assigned category=automations.",
+                    automations) { vm.setClonePref("notif_automations", it) }
                 SettingDivider()
-                ToggleRow("Gateway Status", "", gatewayStatus) { vm.setClonePref("notif_gateway", it) }
+                ToggleRow("Gateway Status", "Applies to topics assigned category=gateway.",
+                    gatewayStatus) { vm.setClonePref("notif_gateway", it) }
             }
             Text("Choose sounds, vibration and how notifications appear on this device.",
                 color = HmTextMuted, fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
@@ -301,6 +324,110 @@ internal fun NotificationsSettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
                 SettingRow(Icons.Outlined.Hub, "Instances", null)
             }
             Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// vc77: ntfy Delivery — configurable app-native subscriber (Settings section)
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun NtfyDeliverySection(vm: AppViewModel) {
+    val st by vm.state.collectAsStateWithLifecycle()
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var testResult by remember { mutableStateOf<String?>(null) }
+    var testing by remember { mutableStateOf(false) }
+    var pendingEnable by remember { mutableStateOf(false) }
+    var tokenDraft by remember { mutableStateOf("") }
+    // Re-read the service's sanitized status whenever this screen recomposes.
+    LaunchedEffect(Unit) { vm.refreshNtfyStatus() }
+    val permLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted && pendingEnable) { pendingEnable = false; vm.setNtfyEnabled(true) }
+        else if (!granted) { pendingEnable = false; vm.refreshNtfyStatus() }
+    }
+    val serverErr = if (st.ntfyServer.isBlank()) null
+        else com.gravol.hermesclone.model.NtfyConfig.validateServerUrl(st.ntfyServer)
+    val (_, topicErrs) = com.gravol.hermesclone.model.NtfyConfig.parseTopics(st.ntfyTopics)
+    SubSectionHeader("ntfy Delivery")
+    Text("Background delivery via your own ntfy server. No vendor push exists in this app; " +
+        "nothing subscribes until you configure a server and topics yourself.",
+        color = HmTextMuted, fontSize = 12.sp, lineHeight = 16.sp,
+        modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
+    SettingCard {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Enabled", color = HmTextPrimary, fontSize = 15.sp)
+                    Text("Runs a foreground subscription service while this app has been opened.",
+                        color = HmTextMuted, fontSize = 12.sp, lineHeight = 16.sp)
+                }
+                Switch(checked = st.ntfyEnabled, onCheckedChange = { want ->
+                    if (!want) { vm.setNtfyEnabled(false); return@Switch }
+                    if (androidx.core.content.ContextCompat.checkSelfPermission(
+                            ctx, android.Manifest.permission.POST_NOTIFICATIONS) ==
+                        android.content.pm.PackageManager.PERMISSION_GRANTED) vm.setNtfyEnabled(true)
+                    else { pendingEnable = true; permLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
+                }, colors = SwitchDefaults.colors(
+                    checkedTrackColor = HmLiveBlue, checkedThumbColor = HmOnAccent,
+                    uncheckedTrackColor = HmSurface, uncheckedThumbColor = HmTextMuted,
+                    uncheckedBorderColor = HmBorder))
+            }
+            Text(
+                when {
+                    !st.ntfyEnabled && st.ntfyStatus.isBlank() -> "Status: off"
+                    !st.ntfyEnabled -> "Status: ${st.ntfyStatus}"
+                    else -> "Status: ${st.ntfyStatus.ifBlank { "starting…" }}"
+                } + (st.ntfyLastError?.let { " · last error: $it" } ?: ""),
+                color = if (st.ntfyStatus == "connected") HmLiveBlue else HmTextMuted, fontSize = 13.sp)
+            OutlinedTextField(
+                value = st.ntfyServer, onValueChange = { vm.setNtfyServer(it) },
+                singleLine = true, isError = serverErr != null,
+                label = { Text("Server URL (https:// or http:// for LAN/tailnet IP)") },
+                supportingText = { Text(serverErr ?: "e.g. https://ntfy.example.com or http://100.64.0.1:8080") })
+            OutlinedTextField(
+                value = st.ntfyTopics, onValueChange = { vm.setNtfyTopics(it) },
+                singleLine = false, isError = topicErrs.isNotEmpty(),
+                label = { Text("Topics (comma-separated)") },
+                supportingText = {
+                    Text(topicErrs.firstOrNull() ?: "Optional category: topic=agent|approvals|automations|gateway")
+                })
+            // Write-only token field: the stored token is never shown, only its presence.
+            OutlinedTextField(
+                value = tokenDraft, onValueChange = { tokenDraft = it },
+                singleLine = true,
+                label = { Text(if (st.ntfyTokenSet) "Access token (saved •••••)" else "Access token (optional)") },
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+                supportingText = {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(if (st.ntfyTokenSet) "Stored — type to replace" else "Sent as Bearer header only")
+                        if (st.ntfyTokenSet) Text("Clear", color = HmLiveBlue,
+                            modifier = Modifier.clickable {
+                                vm.setNtfyToken(""); tokenDraft = ""
+                            })
+                    }
+                })
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                TextButton(enabled = !testing, onClick = {
+                    testing = true; testResult = "testing…"
+                    scope.launch {
+                        val (ok, msg) = vm.testNtfyConnection()
+                        testResult = (if (ok) "OK — " else "FAILED — ") + msg
+                        testing = false
+                        vm.refreshNtfyStatus()
+                    }
+                }) { Text(if (testing) "Testing…" else "Test Connection") }
+            }
+            testResult?.let {
+                Text(it, color = if (it.startsWith("OK")) HmLiveBlue else HmTextMuted,
+                    fontSize = 12.sp, lineHeight = 16.sp)
+            }
+            Text("Test Connection only proves the server is reachable and your token can " +
+                "read a topic. It is not proof a push reaches this phone.",
+                color = HmTextMuted, fontSize = 11.sp, lineHeight = 15.sp)
         }
     }
 }

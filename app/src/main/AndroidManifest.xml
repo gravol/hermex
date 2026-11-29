@@ -4,6 +4,11 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- vc77: app-native ntfy delivery (the ONLY background transport in this lineage —
+         there is no FCM/native-push code to disable; see docs/ntfy-delivery.md). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
     <application
         android:label="@string/app_name"
@@ -30,5 +35,17 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+        <!-- vc77: app-native ntfy subscriber. specialUse (persistent user-configured
+             delivery subscription, no dataSync quota semantics; see service KDoc).
+             Started only from the app UI; NO BOOT_COMPLETED receiver — no boot
+             auto-start is implemented, so none is promised. -->
+        <service
+            android:name=".ntfy.NtfySubscriptionService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android:foregroundServiceType_specialUse"
+                android:value="Persistent user-configured ntfy subscription delivering messages from the user's own server" />
+        </service>
     </application>
 </manifest>

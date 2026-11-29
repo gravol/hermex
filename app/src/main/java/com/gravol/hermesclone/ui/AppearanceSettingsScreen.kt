@@ -10,6 +10,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Send
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -35,6 +37,9 @@ internal fun AppearanceSettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
     val palette = LocalAppPalette.current
     var editing by remember { mutableStateOf<String?>(null) }
     var reset by remember { mutableStateOf(false) }
+    var saveOpen by remember { mutableStateOf(false) }
+    var renameTarget by remember { mutableStateOf<SavedTheme?>(null) }
+    var deleteTarget by remember { mutableStateOf<SavedTheme?>(null) }
     val custom = themeOverrides(if (palette.dark) cp.darkColors else cp.lightColors)
     SettingsSubScreenScaffold("Look & Feel", onBack) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState())
@@ -117,6 +122,47 @@ internal fun AppearanceSettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
                     Text("115%", color = HmTextMuted, fontSize = 11.sp)
                 }
             }
+            SubSectionHeader("Saved themes")
+            Text("Save the complete appearance setup (mode, palettes, accent, backgrounds, typeface, text size). " +
+                "Tap a theme to apply it. Themes stay on this device only.",
+                color = HmTextMuted, fontSize = 12.sp, modifier = Modifier.padding(bottom = 8.dp))
+            SettingCard {
+                visibleThemes(st.savedThemes).forEachIndexed { index, theme ->
+                    if (index > 0) SettingDivider()
+                    val swatchDark = isDarkAppearance(theme.snapshot.appearance, palette.dark)
+                    val sp = resolvePalette(swatchDark, theme.snapshot.accent,
+                        if (swatchDark) theme.snapshot.darkBg else theme.snapshot.lightBg,
+                        if (swatchDark) theme.snapshot.darkColors else theme.snapshot.lightColors)
+                    Row(Modifier.fillMaxWidth().clickable { vm.applyTheme(theme.id) }
+                        .semantics { contentDescription = "Apply theme ${theme.name}" }
+                        .padding(horizontal = 18.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(26.dp).clip(CircleShape).background(Color(sp.background))
+                            .border(1.dp, HmBorder, CircleShape)) {
+                            Box(Modifier.align(Alignment.BottomEnd).padding(3.dp).size(12.dp)
+                                .clip(CircleShape).background(Color(sp.accent)).border(1.dp, HmBorder, CircleShape))
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(theme.name, color = HmTextPrimary, fontSize = 16.sp)
+                            Text(if (theme.builtIn) "Built-in · read-only" else "Saved on this device",
+                                color = HmTextMuted, fontSize = 11.sp)
+                        }
+                        if (!theme.builtIn) {
+                            IconButton(onClick = { renameTarget = theme },
+                                modifier = Modifier.semantics { contentDescription = "Rename theme ${theme.name}" }) {
+                                Icon(Icons.Outlined.Edit, null, tint = HmTextMuted)
+                            }
+                            IconButton(onClick = { deleteTarget = theme },
+                                modifier = Modifier.semantics { contentDescription = "Delete theme ${theme.name}" }) {
+                                Icon(Icons.Outlined.Delete, null, tint = HmDanger)
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            OutlinedButton(onClick = { saveOpen = true }, modifier = Modifier.fillMaxWidth()
+                .semantics { contentDescription = "Save appearance theme" }) { Text("Save current appearance") }
             Spacer(Modifier.height(18.dp))
             Button(onClick = { reset = true }, modifier = Modifier.fillMaxWidth()) { Text("Reset appearance") }
             Text("Appearance is stored only on this device. Reset does not change chats, gateways or other settings.",
@@ -132,6 +178,37 @@ internal fun AppearanceSettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
         text = { Text("Restore System mode, default palettes, Rounded typeface and 100% text size. Chats and connections stay unchanged.") },
         confirmButton = { TextButton(onClick = { vm.resetAppearance(); reset = false }) { Text("Reset") } },
         dismissButton = { TextButton(onClick = { reset = false }) { Text("Cancel") } })
+    if (saveOpen) ThemeNameDialog("Save theme", "", onDismiss = { saveOpen = false },
+        onSubmit = { err: String? -> if (err == null) { saveOpen = false }; err }) { vm.saveTheme(it) }
+    renameTarget?.let { target ->
+        ThemeNameDialog("Rename theme", target.name, onDismiss = { renameTarget = null },
+            onSubmit = { err: String? -> if (err == null) { renameTarget = null }; err }) { vm.renameTheme(target.id, it) }
+    }
+    deleteTarget?.let { target ->
+        AlertDialog(onDismissRequest = { deleteTarget = null }, title = { Text("Delete theme?") },
+            text = { Text("\u201C${target.name}\u201D will be removed from this device. This cannot be undone.") },
+            confirmButton = { TextButton(onClick = { vm.deleteTheme(target.id); deleteTarget = null }) {
+                Text("Delete", color = HmDanger) } },
+            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("Cancel") } })
+    }
+}
+
+/** Shared save/rename dialog: keeps itself open with an inline error when the VM rejects the name. */
+@Composable
+private fun ThemeNameDialog(title: String, initial: String, onDismiss: () -> Unit,
+    onSubmit: (String?) -> String?, submit: (String) -> String?) {
+    var draft by remember(title, initial) { mutableStateOf(initial) }
+    var error by remember(title, initial) { mutableStateOf<String?>(null) }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value = draft, onValueChange = { draft = it; error = null },
+                    singleLine = true, isError = error != null, label = { Text("Theme name") },
+                    supportingText = { Text(error ?: "Names must be unique on this device") })
+            }
+        },
+        confirmButton = { TextButton(onClick = { error = onSubmit(submit(draft)) }) { Text("Save") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
 }
 
 @Composable

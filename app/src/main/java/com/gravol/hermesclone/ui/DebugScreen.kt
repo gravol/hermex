@@ -100,7 +100,7 @@ internal fun DebugScreen(vm: AppViewModel, onBack: () -> Unit) {
             SubSectionHeader("Export sections")
             Text(
                 "Selected sections are written to one plain-text file. " +
-                    "Passwords and message content are never included.",
+                    "Passwords, tokens and message content are never included.",
                 color = HmTextMuted, fontSize = 13.sp,
                 modifier = Modifier.padding(bottom = 8.dp),
             )

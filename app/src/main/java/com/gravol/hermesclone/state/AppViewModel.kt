@@ -174,6 +174,8 @@ data class UiState(
     val chat: ChatState = ChatState(),
     val chatPrefs: ChatPrefs = ChatPrefs(),
     val clonePrefs: ClonePrefs = ClonePrefs(),
+    /** vc76: user-saved appearance themes (built-in baseline is synthesized in UI). */
+    val savedThemes: List<com.gravol.hermesclone.model.SavedTheme> = emptyList(),
     /** unanswered server->client requests (approval/clarify cards), phase 3 */
     val pendingSrqs: List<PendingSrq> = emptyList(),
     /** phase 4: model picker sheet */
@@ -217,6 +219,16 @@ data class UiState(
     val sourceCounts: Map<String, Int> = emptyMap(), // "cron"/"kanban" -> total sessions
     // vc49: "N more sessions" opens a dedicated page (official, verified 2026-11-26)
     val moreSessions: MoreSessionsState = MoreSessionsState(),
+    // ---- vc77: app-native ntfy delivery (see model/NtfyConfig.kt for the policy) ----
+    /** Token is NEVER part of UiState — only its presence is surfaced to the UI. */
+    val ntfyEnabled: Boolean = false,
+    val ntfyServer: String = "",
+    val ntfyTopics: String = "",
+    val ntfyTokenSet: Boolean = false,
+    /** sanitized status from the service: "" | disabled | not configured |
+     *  connecting… | reconnecting… | connected | stopped | permission denied */
+    val ntfyStatus: String = "",
+    val ntfyLastError: String? = null,
 )
 
 /** Dedicated "more sessions" page state (vc49 item 5). The page has its own filter
@@ -389,6 +401,193 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             typeface = 0, textSize = 0.5f, darkColors = "", lightColors = "")) }
     }
 
+    // ---- vc76: Saved Themes (device-local, versioned, appearance dimensions only) ----
+    private fun loadSavedThemes() {
+        _state.update { it.copy(savedThemes = com.gravol.hermesclone.model.decodeSavedThemes(
+            localPrefs.getString(com.gravol.hermesclone.model.SAVED_THEMES_PREF_KEY, null))) }
+    }
+
+    private fun persistSavedThemes() {
+        localPrefs.edit().putString(com.gravol.hermesclone.model.SAVED_THEMES_PREF_KEY,
+            com.gravol.hermesclone.model.encodeSavedThemes(_state.value.savedThemes)).apply()
+    }
+
+    /** Snapshot the CURRENT appearance setup under `name`. Returns the user-facing
+     *  error when the name is empty or duplicates an existing (or built-in) theme. */
+    fun saveTheme(name: String): String? {
+        val themes = _state.value.savedThemes
+        com.gravol.hermesclone.model.validateThemeName(name, com.gravol.hermesclone.model.visibleThemes(themes))?.let { return it }
+        val cp = _state.value.clonePrefs
+        val theme = com.gravol.hermesclone.model.SavedTheme(
+            id = com.gravol.hermesclone.model.newThemeId(),
+            name = com.gravol.hermesclone.model.normalizeThemeName(name)!!,
+            snapshot = com.gravol.hermesclone.model.themeSnapshot(cp.appearance, cp.accent, cp.lightBg,
+                cp.darkBg, cp.textSize, cp.typeface, cp.darkColors, cp.lightColors))
+        _state.update { it.copy(savedThemes = it.savedThemes + theme) }
+        persistSavedThemes()
+        return null
+    }
+
+    /** One atomic prefs write + state replace. Touches ONLY the 8 appearance keys. */
+    fun applyTheme(id: String) {
+        val theme = com.gravol.hermesclone.model.visibleThemes(_state.value.savedThemes)
+            .firstOrNull { it.id == id } ?: return
+        localPrefs.edit().apply {
+            theme.snapshot.prefValues().forEach { (k, v) ->
+                when (v) { is Int -> putInt(k, v); is Float -> putFloat(k, v); is String -> putString(k, v) }
+            }
+        }.apply()
+        val s = theme.snapshot
+        _state.update { it.copy(clonePrefs = it.clonePrefs.copy(
+            appearance = s.appearance, accent = s.accent, lightBg = s.lightBg, darkBg = s.darkBg,
+            textSize = s.textSize, typeface = s.typeface, darkColors = s.darkColors, lightColors = s.lightColors)) }
+    }
+
+    fun renameTheme(id: String, name: String): String? {
+        val themes = _state.value.savedThemes
+        val target = themes.firstOrNull { it.id == id } ?: return "Theme not found"
+        com.gravol.hermesclone.model.validateThemeName(name, com.gravol.hermesclone.model.visibleThemes(themes), id)?.let { return it }
+        _state.update { it.copy(savedThemes = it.savedThemes.map {
+            if (it.id == id) it.copy(name = com.gravol.hermesclone.model.normalizeThemeName(name)!!) else it }) }
+        persistSavedThemes()
+        return null
+    }
+
+    /** Explicit-confirm path in the UI calls this only for user themes; built-in is refused. */
+    fun deleteTheme(id: String) {
+        if (id == com.gravol.hermesclone.model.OFFICIAL_THEME_ID) return
+        _state.update { it.copy(savedThemes = it.savedThemes.filterNot { it.id == id }) }
+        persistSavedThemes()
+    }
+
+    // ---- vc77: ntfy delivery config (transport policy — READ BEFORE EDITING) ----
+    // This clone lineage NEVER had Nous/FCM native push (no Firebase deps/services/
+    // registration ever existed here — audit: work/notification-ntfy-plan.md §1). The
+    // intentional transport policy is ntfy-ONLY background delivery: user-configured
+    // server + topics, fail closed, no compiled defaults, no public-topic fallback.
+    // The official app and HermexV3 are separate apps; their push rails are untouched.
+    private fun loadNtfy() {
+        val p = localPrefs
+        _state.update { it.copy(
+            ntfyEnabled = p.getBoolean(com.gravol.hermesclone.model.NtfyConfig.PREF_ENABLED, false),
+            ntfyServer = p.getString(com.gravol.hermesclone.model.NtfyConfig.PREF_SERVER, "") ?: "",
+            ntfyTopics = p.getString(com.gravol.hermesclone.model.NtfyConfig.PREF_TOPICS, "") ?: "",
+            ntfyTokenSet = !(p.getString(com.gravol.hermesclone.model.NtfyConfig.PREF_TOKEN, "") ?: "").isEmpty(),
+            ntfyStatus = p.getString(com.gravol.hermesclone.model.NtfyConfig.PREF_STATUS, "") ?: "",
+            ntfyLastError = p.getString(com.gravol.hermesclone.model.NtfyConfig.PREF_LAST_ERROR, null),
+        ) }
+    }
+
+    /** Refresh just the status/error rows (service writes prefs; UI re-reads on resume). */
+    fun refreshNtfyStatus() {
+        val p = localPrefs
+        _state.update { it.copy(
+            ntfyStatus = p.getString(com.gravol.hermesclone.model.NtfyConfig.PREF_STATUS, "") ?: "",
+            ntfyLastError = p.getString(com.gravol.hermesclone.model.NtfyConfig.PREF_LAST_ERROR, null),
+        ) }
+    }
+
+    private fun ntfyServiceIntent(action: String) =
+        android.content.Intent(getApplication(), com.gravol.hermesclone.ntfy.NtfySubscriptionService::class.java)
+            .setAction(action)
+
+    private fun startOrReloadNtfy() {
+        val ctx = getApplication<Application>()
+        val p = localPrefs
+        val enabled = p.getBoolean(com.gravol.hermesclone.model.NtfyConfig.PREF_ENABLED, false)
+        val complete = com.gravol.hermesclone.model.NtfyConfig.isComplete(
+            p.getString(com.gravol.hermesclone.model.NtfyConfig.PREF_SERVER, "") ?: "",
+            p.getString(com.gravol.hermesclone.model.NtfyConfig.PREF_TOPICS, "") ?: "") &&
+            com.gravol.hermesclone.ntfy.NtfyNotifications.hasNotifPermission(ctx)
+        if (enabled && complete) {
+            // FGS contract: the service calls startForeground() right after its own
+            // re-validation (which is the same check — this is belt + suspenders).
+            runCatching { androidx.core.content.ContextCompat.startForegroundService(
+                ctx, ntfyServiceIntent(com.gravol.hermesclone.ntfy.NtfySubscriptionService.ACTION_RELOAD)) }
+                .onFailure { _state.update { it.copy(ntfyStatus = "could not start") } }
+        } else {
+            // Fail closed: never start the FGS on an incomplete/disabled config; a plain
+            // startService only tells a running instance to stop (app is foreground here).
+            // ACTION_RELOAD (NOT ACTION_STOP): this is an INTERNAL transport stop — a
+            // temporarily invalid config must never persist ntfy_enabled=false; only the
+            // user's Stop button / toggle-off may disable the preference.
+            runCatching { ctx.startService(ntfyServiceIntent(
+                com.gravol.hermesclone.ntfy.NtfySubscriptionService.ACTION_RELOAD)) }
+        }
+    }
+
+    /** Toggle. Enabling requires POST_NOTIFICATIONS (UI requests it first) AND a
+     *  complete config; the service itself re-validates and fails closed either way. */
+    fun setNtfyEnabled(enabled: Boolean) {
+        localPrefs.edit().putBoolean(com.gravol.hermesclone.model.NtfyConfig.PREF_ENABLED, enabled).apply()
+        _state.update { it.copy(ntfyEnabled = enabled) }
+        startOrReloadNtfy()
+    }
+
+    fun setNtfyServer(raw: String) {
+        val v = raw.trim()
+        localPrefs.edit().putString(com.gravol.hermesclone.model.NtfyConfig.PREF_SERVER, v).apply()
+        _state.update { it.copy(ntfyServer = v) }
+        startOrReloadNtfy()
+    }
+
+    fun setNtfyTopics(raw: String) {
+        val v = raw.trim()
+        localPrefs.edit().putString(com.gravol.hermesclone.model.NtfyConfig.PREF_TOPICS, v).apply()
+        _state.update { it.copy(ntfyTopics = v) }
+        startOrReloadNtfy()
+    }
+
+    /** Write-only token field: pass "" to CLEAR. The stored value is never returned. */
+    fun setNtfyToken(token: String) {
+        val v = token.trim()
+        localPrefs.edit().putString(com.gravol.hermesclone.model.NtfyConfig.PREF_TOKEN, v).apply()
+        _state.update { it.copy(ntfyTokenSet = v.isNotEmpty()) }
+        startOrReloadNtfy()
+    }
+
+    /**
+     * Test Connection = authenticated, NON-publishing GET read of the first topic
+     * (`/json?poll=1`) against the SAME server + SAME bearer token the subscription
+     * uses. Semantics (shown to the user): proves the server is reachable and the
+     * token can READ the topic — it is NOT proof a phone push would land (no WS
+     * subscription is opened and nothing is published).
+     */
+    suspend fun testNtfyConnection(): Pair<Boolean, String> {
+        val st = _state.value
+        val serverErr = com.gravol.hermesclone.model.NtfyConfig.validateServerUrl(st.ntfyServer)
+        if (serverErr != null) return false to serverErr
+        val (entries, errors) = com.gravol.hermesclone.model.NtfyConfig.parseTopics(st.ntfyTopics)
+        if (entries.isEmpty()) return false to "Set at least one topic first."
+        if (errors.isNotEmpty()) return false to errors.first()
+        val token = localPrefs.getString(com.gravol.hermesclone.model.NtfyConfig.PREF_TOKEN, "") ?: ""
+        val url = com.gravol.hermesclone.model.NtfyConfig.pollUrl(st.ntfyServer, entries.first())
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            // Bounded client: hard callTimeout, redirects NEVER followed (an https->http
+            // 3xx could otherwise carry the bearer token off the configured origin and
+            // bypass the private-only cleartext gate), bounded body consumption.
+            val (ok, detail) = com.gravol.hermesclone.ntfy.NtfyProbe.readProbe(
+                com.gravol.hermesclone.ntfy.NtfyProbe.probeClient, url, token)
+            if (!ok) false to detail
+            else true to "$detail This does NOT prove a push would reach the phone."
+        }
+    }
+
+    /** Called on app open: restart the rail if it was left enabled + valid (no boot
+     *  receiver — the service only ever starts while the app is running in the foreground). */
+    fun ensureNtfyService() {
+        val p = localPrefs
+        if (!p.getBoolean(com.gravol.hermesclone.model.NtfyConfig.PREF_ENABLED, false)) return
+        if (!com.gravol.hermesclone.model.NtfyConfig.isComplete(
+                p.getString(com.gravol.hermesclone.model.NtfyConfig.PREF_SERVER, "") ?: "",
+                p.getString(com.gravol.hermesclone.model.NtfyConfig.PREF_TOPICS, "") ?: "")) return
+        if (!com.gravol.hermesclone.ntfy.NtfyNotifications.hasNotifPermission(getApplication())) return
+        androidx.core.content.ContextCompat.startForegroundService(
+            getApplication(),
+            ntfyServiceIntent(com.gravol.hermesclone.ntfy.NtfySubscriptionService.ACTION_START))
+    }
+
+
     fun openChatSettings(open: Boolean) {
         _state.update { it.copy(chat = it.chat.copy(settingsSheet = open)) }
         if (open) fetchContextBreakdown()
@@ -457,6 +656,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         loadFilters()
         loadChatPrefs()
         loadClonePrefs()
+        loadSavedThemes()
+        loadNtfy()
+        // vc77: re-arm the ntfy rail after process death (only when enabled + complete +
+        // permission; NO boot receiver, so this only runs while the app is opened).
+        ensureNtfyService()
         // Auto-reconnect to the last-used gateway after process death (system kill or
         // force-stop). Explicit disconnect() clears the marker so we don't fight the user.
         val activeId = localPrefs.getString("active_gw", null)
@@ -1996,9 +2200,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         if (name == "gateways") {
                             // the whole entry is one JSON blob — mask the password FIELD
                             v = v.replace(pwRe, "$1\"***\"")
-                            if (it.key.toString().contains("password", true)) v = "***"
                         }
-                        appendLine("  ${it.key} = $v")
+                        // vc77: any secret-shaped key (password/token) is masked in EVERY
+                        // store — the ntfy bearer token (ntfy_token) must never be exported.
+                        // Same rule as NtfyConfig.maskSecret (unit-tested with a
+                        // conspicuously synthetic fixture — see NtfyConfigTest).
+                        appendLine("  ${it.key} = ${com.gravol.hermesclone.model.NtfyConfig.maskSecret(
+                            it.key.toString(), v)}")
                     }
                 }
             }
