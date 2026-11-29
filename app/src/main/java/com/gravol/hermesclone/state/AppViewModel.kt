@@ -2139,7 +2139,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             var maxRms = 0
             var lastLevelAt = 0L
             var lastLogAt = 0L
-            while (!liveStop && System.currentTimeMillis() - start < 60_000L) {
+            while (!liveStop && System.currentTimeMillis() - start < 30_000L) {
                 val n = rec.read(frame, 0, frame.size)
                 if (n <= 0) { if (n < 0) break; continue }
                 var sum = 0L
@@ -2168,7 +2168,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         var p70 = 0
                         val target = (calibFrames * 0.7).toInt().coerceAtLeast(1)
                         for ((k, v) in calib) { seen += v; p70 = k; if (seen >= target) break }
-                        threshold = (p70 * 3).coerceIn(250, 2000)
+                        threshold = (p70 * 3).coerceIn(250, 8000)
                         DebugLog.log(DebugLog.DICT, "live vad calibrated: p70=$p70 -> threshold=$threshold")
                     }
                     if (rms >= threshold) { speechStarted = true; silentFrames = 0 }
@@ -2924,8 +2924,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         require(minBuf > 0) { "no audio input" }
         if (appContext.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED)
             throw SecurityException("Microphone permission is required")
-        val rec = AudioRecord(MediaRecorder.AudioSource.MIC, rate, AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT, minBuf * 4)
+        // vc89: VOICE_COMMUNICATION (not raw MIC) — HAL noise suppression + AGC
+        // tuned for speech. Driving report: road noise (rms ~2000) sat above the
+        // send threshold, so pause-detection never fired and recordings ran to
+        // the cap. NS pulls broadband noise down relative to voice.
+        val rec = try {
+            AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, rate, AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT, minBuf * 4).also {
+                if (it.state == 0) { it.release(); throw IllegalStateException("vc init") }
+            }
+        } catch (_: Exception) {
+            AudioRecord(MediaRecorder.AudioSource.MIC, rate, AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT, minBuf * 4)
+        }
         try {
             check(rec.state != 0) { "mic init failed" }  // 0 = RECORDSTATE_UNINITIALIZED
             val out = java.io.ByteArrayOutputStream()
