@@ -552,7 +552,7 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
                         val turn = turnMap[msg.key]
                         val isAnchor = turn != null && turn.first == msg.key
                         MessageRow(
-                            msg, spinner = "",
+                            msg,
                             turnTools = if (isAnchor) turn!!.second else emptyList(),
                             turnDurationSec = if (isAnchor) turn!!.third?.let { (it.second - it.first).toInt() } else null,
                             showTools = (turn == null || isAnchor) && st.chatPrefs.showToolCalls,
@@ -575,7 +575,7 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
                     val s = chat.streaming
                     if (s != null) {
                         item(key = "streaming") {
-                            MessageRow(s, spinner = chat.spinner,
+                            MessageRow(s,
                                 showTools = st.chatPrefs.showToolCalls,
                                 showThinking = st.chatPrefs.showThinking,
                                 defaultExpandTurn = !st.chatPrefs.foldFinishedTurns)
@@ -1186,7 +1186,6 @@ private fun inlineMd(line: String): AnnotatedString = buildAnnotatedString {
 @Composable
 private fun MessageRow(
     msg: ChatMsg,
-    spinner: String,
     turnTools: List<ToolCard> = emptyList(),
     turnDurationSec: Int? = null,
     showTools: Boolean = true,
@@ -1285,7 +1284,9 @@ private fun MessageRow(
         if (msg.content.isNotEmpty()) {
             MdText(msg.content)
         }
-        if (msg.streaming) {
+        // Live activity belongs only above the composer. Keep the writing cursor,
+        // but never duplicate the Thinking/tool caption or empty-row spinner here.
+        if (msg.streaming && msg.content.isNotEmpty()) {
             val blink by rememberInfiniteTransition(label = "cursor").animateFloat(
                 initialValue = 1f, targetValue = 0.15f,
                 animationSpec = infiniteRepeatable(
@@ -1293,17 +1294,7 @@ private fun MessageRow(
                 ),
                 label = "blink",
             )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (msg.content.isEmpty()) {
-                    CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = HmLiveBlue)
-                    Spacer(Modifier.width(8.dp))
-                } else {
-                    Text("▌", color = HmLiveBlue.copy(alpha = blink), fontSize = 14.sp)
-                }
-                if (spinner.isNotBlank()) {
-                    Text(spinner, color = HmTextMuted, fontSize = 11.sp, fontStyle = FontStyle.Italic)
-                }
-            }
+            Text("▌", color = HmLiveBlue.copy(alpha = blink), fontSize = 14.sp)
         }
         if (msg.usageLine != null) {
             // Official collapsed-turn row: "Worked for Ns · M tools  >" + divider.
