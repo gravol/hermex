@@ -17,6 +17,7 @@ import com.gravol.hermesclone.model.PendingAttach
 import com.gravol.hermesclone.model.PendingSrq
 import com.gravol.hermesclone.model.ProfileInfo
 import com.gravol.hermesclone.model.ToolCard
+import com.gravol.hermesclone.util.MemoryNotes
 import com.gravol.hermesclone.model.SavedGateway
 import com.gravol.hermesclone.model.SessionRow
 import com.gravol.hermesclone.net.GatewayClient
@@ -107,7 +108,19 @@ data class ChatPrefs(
     /** official vc49 6th toggle "Memory updates" (verified on official 2026-11-26):
      *  "Shows a note when Hermes updates its memory or skills after a turn." */
     val memoryUpdates: Boolean = true,
-)
+) {
+    /** vc80: per-chat override layer (Settings>Chat caption: "Each chat can change these
+     *  in its own settings. Chats you already changed keep their choice."). Store keys
+     *  match the hm_chat keys so the override map needs no key translation. */
+    fun withOverrides(ov: Map<String, Boolean>): ChatPrefs = copy(
+        showToolCalls = ov["show_tool_calls"] ?: showToolCalls,
+        deviceActions = ov["device_actions"] ?: deviceActions,
+        showThinking = ov["show_thinking"] ?: showThinking,
+        foldFinishedTurns = ov["fold_turns"] ?: foldFinishedTurns,
+        linkPreviews = ov["link_previews"] ?: linkPreviews,
+        memoryUpdates = ov["memory_updates"] ?: memoryUpdates,
+    )
+}
 
 data class ChatState(
     val open: Boolean = false,
@@ -173,6 +186,9 @@ data class UiState(
     val profileOrder: List<String> = emptyList(),
     val chat: ChatState = ChatState(),
     val chatPrefs: ChatPrefs = ChatPrefs(),
+    /** vc80: per-session "Show in this chat" overrides, keyed by session short id.
+     *  Global chatPrefs are the defaults; a chat the user changed keeps its own choice. */
+    val chatOverrides: Map<String, Map<String, Boolean>> = emptyMap(),
     val clonePrefs: ClonePrefs = ClonePrefs(),
     /** vc76: user-saved appearance themes (built-in baseline is synthesized in UI). */
     val savedThemes: List<com.gravol.hermesclone.model.SavedTheme> = emptyList(),
@@ -229,6 +245,11 @@ data class UiState(
      *  connecting… | reconnecting… | connected | stopped | permission denied */
     val ntfyStatus: String = "",
     val ntfyLastError: String? = null,
+    // ---- vc78: session-link association (Settings ▸ Notifications ▸ Session links) ----
+    /** saved gateway id whose sessions notification links open ("" = unset/fail-closed) */
+    val ntfyLinkGw: String = "",
+    /** profile owning those sessions ("" = gateway default profile) */
+    val ntfyLinkProfile: String = "",
 )
 
 /** Dedicated "more sessions" page state (vc49 item 5). The page has its own filter
@@ -281,22 +302,56 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val chatPrefsStore = app.getSharedPreferences("hm_chat", Application.MODE_PRIVATE)
 
     private fun loadChatPrefs() {
-        _state.update { it.copy(chatPrefs = ChatPrefs(
-            showToolCalls = chatPrefsStore.getBoolean("show_tool_calls", true),
-            deviceActions = chatPrefsStore.getBoolean("device_actions", true),
-            showThinking = chatPrefsStore.getBoolean("show_thinking", true),
-            foldFinishedTurns = chatPrefsStore.getBoolean("fold_turns", true),
-            linkPreviews = chatPrefsStore.getBoolean("link_previews", true),
-            memoryUpdates = chatPrefsStore.getBoolean("memory_updates", true),
-        )) }
+        _state.update { it.copy(
+            chatPrefs = ChatPrefs(
+                showToolCalls = chatPrefsStore.getBoolean("show_tool_calls", true),
+                deviceActions = chatPrefsStore.getBoolean("device_actions", true),
+                showThinking = chatPrefsStore.getBoolean("show_thinking", true),
+                foldFinishedTurns = chatPrefsStore.getBoolean("fold_turns", true),
+                linkPreviews = chatPrefsStore.getBoolean("link_previews", true),
+                memoryUpdates = chatPrefsStore.getBoolean("memory_updates", true),
+            ),
+            chatOverrides = loadChatOverrides(),
+        ) }
     }
 
-    fun setChatPref(key: String, value: Boolean) {
+    /** vc80: hm_chat "chat_overrides" = JSON {durableLongId: {storeKey: bool}} (per-chat layer).
+     *  vc83: codec lives in util/ChatOverridesCodec.kt (JVM-tested). */
+    private fun loadChatOverrides(): Map<String, Map<String, Boolean>> =
+        com.gravol.hermesclone.util.ChatOverridesCodec.decode(chatPrefsStore.getString("chat_overrides", null))
+
+    private fun saveChatOverrides(map: Map<String, Map<String, Boolean>>) {
+        // vc83 RETENTION FIX: the old code silently evicted everything but the newest
+        // 100 entries, so a user's per-chat choices older than 100 chats vanished with
+        // no notice. Overrides are tiny JSON booleans — keep ALL of them, always.
+        // (No existing preference entry is ever dropped here.)
+        chatPrefsStore.edit().putString(
+            "chat_overrides",
+            com.gravol.hermesclone.util.ChatOverridesCodec.encode(map),
+        ).apply()
+    }
+
+    /** Effective prefs for one chat: global defaults + that chat's override, if any.
+     *  Keyed on the DURABLE LONG session id (vc80 pitfall: resume shortIds change). */
+    fun chatPrefsFor(longId: String?): ChatPrefs {
+        val st = _state.value
+        return st.chatPrefs.withOverrides(st.chatOverrides[longId ?: return st.chatPrefs] ?: emptyMap())
+    }
+
+    fun setChatPref(key: String, value: Boolean, sessionId: String? = null) {
         val k = when (key) {
             "tool_calls" -> "show_tool_calls"; "device_actions" -> "device_actions"
             "thinking" -> "show_thinking"; "fold_turns" -> "fold_turns"
             "memory_updates" -> "memory_updates"
             else -> "link_previews"
+        }
+        if (sessionId != null) {
+            // vc80 per-chat: "Show in this chat" writes THIS chat, not the global default
+            val cur = _state.value.chatOverrides[sessionId].orEmpty()
+            val next = _state.value.chatOverrides + (sessionId to (cur + (k to value)))
+            saveChatOverrides(next)
+            _state.update { it.copy(chatOverrides = next) }
+            return
         }
         chatPrefsStore.edit().putBoolean(k, value).apply()
         _state.update { st ->
@@ -453,9 +508,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return null
     }
 
-    /** Explicit-confirm path in the UI calls this only for user themes; built-in is refused. */
+    /** Explicit-confirm path in the UI calls this only for user themes; built-ins are refused. */
     fun deleteTheme(id: String) {
-        if (id == com.gravol.hermesclone.model.OFFICIAL_THEME_ID) return
+        if (com.gravol.hermesclone.model.isBuiltInThemeId(id)) return
         _state.update { it.copy(savedThemes = it.savedThemes.filterNot { it.id == id }) }
         persistSavedThemes()
     }
@@ -475,6 +530,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             ntfyTokenSet = !(p.getString(com.gravol.hermesclone.model.NtfyConfig.PREF_TOKEN, "") ?: "").isEmpty(),
             ntfyStatus = p.getString(com.gravol.hermesclone.model.NtfyConfig.PREF_STATUS, "") ?: "",
             ntfyLastError = p.getString(com.gravol.hermesclone.model.NtfyConfig.PREF_LAST_ERROR, null),
+            ntfyLinkGw = p.getString(com.gravol.hermesclone.ntfy.NtfyNotifications.PREF_LINK_GW, "") ?: "",
+            ntfyLinkProfile = p.getString(com.gravol.hermesclone.ntfy.NtfyNotifications.PREF_LINK_PROFILE, "") ?: "",
         ) }
     }
 
@@ -838,7 +895,92 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             profiles.forEach { p -> loadPage(p.name, offset = 0, replace = true) }
             _state.update { it.copy(statusText = "", phase = ConnPhase.LIVE) }
             startPingLoop()
+            // vc78: a notification tap queued a session link while we were connecting —
+            // open it now that the associated gateway is actually LIVE.
+            pendingSessionLink?.let { (sid, prof, ttl) ->
+                pendingSessionLink = null
+                openChatById(sid, prof, ttl)
+            }
         }
+    }
+
+    // ---- vc78: notification session links + association (see docs/ntfy-delivery.md) ----
+    // The ntfy click URI carries ONLY a session id. Gateway + profile identity comes
+    // from the user's explicit association in Settings ▸ Notifications ▸ Session links.
+    // Fail closed: no association (or an association naming a deleted gateway) → the
+    // tap opens the app with an honest toast and opens NO session. Never guessed from
+    // the first saved gateway, the active gateway, or message text.
+    private data class PendingLink(val sessionId: String, val profile: String, val title: String?)
+    private var pendingSessionLink: PendingLink? = null
+
+    /** Called from MainActivity (cold start onCreate + warm onNewIntent). */
+    fun handleSessionLink(sessionId: String?, titleHint: String?) {
+        val sid = sessionId?.takeIf { com.gravol.hermesclone.model.NotificationRouting.isValidSessionId(it) }
+            ?: return
+        val p = localPrefs
+        val gwId = p.getString(com.gravol.hermesclone.ntfy.NtfyNotifications.PREF_LINK_GW, "") ?: ""
+        val profile = p.getString(com.gravol.hermesclone.ntfy.NtfyNotifications.PREF_LINK_PROFILE, "") ?: ""
+        if (gwId.isEmpty()) {
+            _state.update { it.copy(toast = "Session links: choose a gateway in Settings ▸ Notifications ▸ Session links") }
+            return
+        }
+        val gw = _state.value.gateways.firstOrNull { it.id == gwId }
+        if (gw == null) {
+            _state.update { it.copy(toast = "Session links: the associated gateway is no longer saved — re-select it in Settings") }
+            return
+        }
+        val st = _state.value
+        if (st.activeGateway?.id == gwId && st.phase == ConnPhase.LIVE) {
+            openChatById(sid, profile, titleHint)
+            return
+        }
+        if (st.phase == ConnPhase.CONNECTING && st.activeGateway?.id == gwId) {
+            pendingSessionLink = PendingLink(sid, profile, titleHint) // applied at LIVE
+            return
+        }
+        pendingSessionLink = PendingLink(sid, profile, titleHint)
+        connect(gw)
+    }
+
+    /**
+     * vc80: is [candidate] a session this app actually knows (live short→long map or a
+     * loaded roster row)? Used to decide if a clicked web link is a SESSION DEEP LINK —
+     * known ids only: the NotificationRouting session-id regex alone would happily match
+     * ordinary URL segments ("com", "docs"), so we never route on a regex match alone.
+     */
+    fun knownSessionLongId(candidate: String): String? {
+        if (!com.gravol.hermesclone.model.NotificationRouting.isValidSessionId(candidate)) return null
+        liveIdMap[candidate]?.let { return it }
+        if (_state.value.groups.values.asSequence().flatMap { it.sessions }
+            .any { r -> r.idCandidates.contains(candidate) }
+        ) return candidate
+        return null
+    }
+
+    /** Open a session known only by its durable id (deep link). A missing or
+     *  inaccessible session surfaces honestly via chat.error from session.resume. */
+    fun openChatById(longId: String, profile: String, titleHint: String?) {
+        val row = com.gravol.hermesclone.model.SessionRow(
+            id = longId,
+            title = titleHint?.takeIf { it.isNotBlank() } ?: "Session",
+            updatedAt = null,
+            profile = profile,
+        )
+        openChat(row, profile)
+    }
+
+    /** Association setters ("" gateway = unset). Persisted in hm_local. */
+    fun setNtfyLinkGateway(id: String) {
+        localPrefs.edit().putString(com.gravol.hermesclone.ntfy.NtfyNotifications.PREF_LINK_GW, id).apply()
+        _state.update { it.copy(ntfyLinkGw = id) }
+    }
+
+    /** Profile association; blank = the gateway's default profile (VERIFIED server-side:
+     *  session RPCs treat an empty profile as default — methods_session.py `or None`). */
+    fun setNtfyLinkProfile(profile: String) {
+        val v = profile.trim()
+        localPrefs.edit().putString(com.gravol.hermesclone.ntfy.NtfyNotifications.PREF_LINK_PROFILE, v).apply()
+        _state.update { it.copy(ntfyLinkProfile = v) }
     }
 
     fun disconnect() {
@@ -859,11 +1001,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val subprotocols = "${WsClient.SUBPROTOCOL_BASE}, ${WsClient.SUBPROTOCOL_TICKET_PREFIX}$sig"
         val w = WsClient(http, url, subprotocols)
         ws = w
+        // vc78 review-fix: expose the app-owned socket to the inline-reply service so
+        // a shade reply submits HERE instead of stealing the session's event stream
+        // with a second socket (prompt.submit re-binds the session's transport).
+        com.gravol.hermesclone.ntfy.ReplyTransportHub.register(gw.id, w)
         com.gravol.hermesclone.util.DebugLog.log(
             com.gravol.hermesclone.util.DebugLog.APP, "opening ws ${c.baseUrl}/api/ws")
         w.onEvent = { type, sessionId, payload, seq -> handleEvent(type, sessionId, payload, seq) }
         w.onServerRequest = { id, method, params -> handleServerRequest(w, id, method, params) }
         w.onClosed = { code, reason ->
+            com.gravol.hermesclone.ntfy.ReplyTransportHub.unregister(w)
             com.gravol.hermesclone.util.DebugLog.log(
                 com.gravol.hermesclone.util.DebugLog.APP, "ws closed code=$code reason=$reason")
             if (!manualDisconnect) {
@@ -1030,6 +1177,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 w.onEvent = { type, sessionId, payload, seq -> handleEvent(type, sessionId, payload, seq) }
                 w.onServerRequest = { id, method, params -> handleServerRequest(w, id, method, params) }
                 w.onClosed = { _, _ ->
+                    com.gravol.hermesclone.ntfy.ReplyTransportHub.unregister(w)
                     if (!manualDisconnect) {
                         _state.update {
                             it.copy(phase = ConnPhase.RECONNECTING, statusText = "Reconnecting…")
@@ -1041,6 +1189,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 ws = w
+                com.gravol.hermesclone.ntfy.ReplyTransportHub.register(gw.id, w)
                 w.connect()
                 val opened = runCatching { w.awaitOpen() }.isSuccess
                 if (!opened) continue
@@ -1173,6 +1322,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun teardownWs() {
         pingJob?.cancel(); pingJob = null
         reconnectJob?.cancel(); reconnectJob = null
+        ws?.let { com.gravol.hermesclone.ntfy.ReplyTransportHub.unregister(it) }
         ws?.close(); ws = null
     }
 
@@ -1180,7 +1330,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun handleEvent(type: String, sessionId: String?, payload: JsonElement, seq: Long?) {
         if (sessionId != null && seq != null) sessionSeq.merge(sessionId, seq) { a, b -> if (b > a) b else a }
-        handleChatEvent(type, sessionId, payload)
+        handleChatEvent(type, sessionId, payload, seq)
         when (type) {
             "gateway.ready" -> {
                 // official Lco6;->y @0x34-0x64 reads payload.session_authority; @025c-025f
@@ -1980,8 +2130,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** longId -> ephemeral slash rows for the current process lifetime */
     private val slashOverlays = HashMap<String, List<ChatMsg>>()
 
+    /** vc83: longId -> ephemeral review.summary "Memory updates" note rows (same lifetime
+     *  rules as slashOverlays: survive reopen, die on app kill — not in server history). */
+    private val memoryNoteOverlays = HashMap<String, List<ChatMsg>>()
+
     private fun withSlashOverlay(msgs: List<ChatMsg>, longId: String): List<ChatMsg> =
-        msgs + (slashOverlays[longId] ?: emptyList())
+        msgs + (slashOverlays[longId] ?: emptyList()) + (memoryNoteOverlays[longId] ?: emptyList())
 
     /** commands.catalog cache (popup badges + /help). Cleared on disconnect via ws=null. */
     private var slashCatalog: com.gravol.hermesclone.util.SlashCatalog? = null
@@ -2808,7 +2962,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Route turn events into the open chat. Event shapes VERIFIED (capture + live). */
-    private fun handleChatEvent(type: String, sid: String?, payload: JsonElement) {
+    private fun handleChatEvent(type: String, sid: String?, payload: JsonElement, seq: Long?) {
         val chat = _state.value.chat
         if (!chat.open) return
         val mine = sid != null && (sid == chat.shortId || sid == chat.longId || liveIdMap[sid] == chat.longId)
@@ -2912,7 +3066,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     if (_state.value.chat.longId == settledLong) {
                         client?.messages(settledLong)?.onSuccess { msgs ->
                             _state.update { st -> st.copy(chat = st.chat.copy(
-                                messages = msgs, resyncTick = st.chat.resyncTick + 1,
+                                // vc83: keep the ephemeral overlay rows (slash + memory notes)
+                                // across the post-settle refetch, like the resync path does
+                                messages = withSlashOverlay(msgs, settledLong), resyncTick = st.chat.resyncTick + 1,
                             )) }
                         }
                     }
@@ -2933,6 +3089,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             "session.reclaimed" -> _state.update { st ->
                 st.copy(chat = st.chat.copy(running = false, workingSinceMs = null, error = "session reclaimed"))
+            }
+            // vc83: "Memory updates" consumer. REAL producer contract (verified in the
+            // gateway source on this host — see util/MemoryNotes.kt): review.summary is
+            // emitted on THIS session's stream ONLY when the background review actually
+            // saved memory/skill entries; payload {text} carries the formatted
+            // "💾 Self-improvement review: …" line. Blank/missing text draws nothing
+            // (same rule as the official TUI). The rendering gate (global default +
+            // per-chat override) lives in ChatScreen via effPrefs.memoryUpdates, so
+            // flipping the toggle hides/shows notes immediately. Keyed on the WS frame
+            // seq so a duplicate delivery of the same event never doubles the card.
+            // Ephemeral like slash rows: survives reopen via memoryNoteOverlays, dies
+            // on app kill (the summary is not in server history).
+            MemoryNotes.EVENT -> {
+                val text = MemoryNotes.parseText(payload)
+                if (text != null) {
+                    val key = MemoryNotes.noteKey(sid, seq)
+                    _state.update { st ->
+                        if (st.chat.messages.any { it.key == key }) st
+                        else {
+                            val note = ChatMsg(key, MemoryNotes.ROLE, text,
+                                ts = System.currentTimeMillis() / 1000, local = true)
+                            memoryNoteOverlays[st.chat.longId] =
+                                ((memoryNoteOverlays[st.chat.longId] ?: emptyList()) + note)
+                                    .distinctBy { it.key }
+                            st.copy(chat = st.chat.copy(messages = st.chat.messages + note))
+                        }
+                    }
+                }
             }
         }
     }

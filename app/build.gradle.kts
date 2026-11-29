@@ -14,8 +14,8 @@ android {
         applicationId = "com.gravol.hermesclone"
         minSdk = 26
         targetSdk = 35
-        versionCode = 77
-        versionName = "0.5.28-ntfy"
+        versionCode = 83
+        versionName = "0.5.34-chatnotes"
     }
 
 
@@ -52,6 +52,9 @@ android {
     }
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+    }
+    testOptions {
+        unitTests.isReturnDefaultValues = true // JVM tests exercise android.util.LruCache/Log seams of LinkPreviewFetcher
     }
 }
 

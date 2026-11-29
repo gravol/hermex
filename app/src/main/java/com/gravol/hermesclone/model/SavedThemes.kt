@@ -33,8 +33,8 @@ data class ThemeSnapshot(
 }
 
 data class SavedTheme(val id: String, val name: String, val snapshot: ThemeSnapshot) {
-    /** The built-in baseline is synthesized, never stored, and read-only. */
-    val builtIn: Boolean get() = id == OFFICIAL_THEME_ID
+    /** Built-in presets (Official + curated palettes) are synthesized, never stored. */
+    val builtIn: Boolean get() = isBuiltInThemeId(id)
 }
 
 const val OFFICIAL_THEME_ID = "official-baseline"
@@ -77,7 +77,8 @@ fun validateThemeName(raw: String, themes: List<SavedTheme>, excludeId: String? 
 }
 
 /** Built-in first, user themes in save order. */
-fun visibleThemes(userThemes: List<SavedTheme>): List<SavedTheme> = listOf(officialBaselineTheme()) + userThemes
+// vc82: visibleThemes now lives in BuiltInThemes.kt (all built-ins, not just Official).
+
 
 fun encodeSavedThemes(themes: List<SavedTheme>): String = buildJsonObject {
     put("v", STORAGE_VERSION)
@@ -106,7 +107,7 @@ fun decodeSavedThemes(raw: String?): List<SavedTheme> {
     return arr.mapNotNull { el ->
         val o = el as? JsonObject ?: return@mapNotNull null
         val id = (o["id"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-        if (id == OFFICIAL_THEME_ID) return@mapNotNull null // built-in is never stored
+        if (isBuiltInThemeId(id)) return@mapNotNull null // built-ins are never stored
         val name = normalizeThemeName((o["name"] as? JsonPrimitive)?.contentOrNull ?: "") ?: return@mapNotNull null
         val size = (o["text_size"] as? JsonPrimitive)?.floatOrNull
         SavedTheme(id, name, ThemeSnapshot(

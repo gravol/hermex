@@ -34,6 +34,10 @@ import com.gravol.hermesclone.state.UiState
 @Composable
 internal fun VisualSessionSettingsSheet(vm: AppViewModel, st: UiState, chat: ChatState, workspace: String) {
     var details by remember { mutableStateOf(false) }
+    // vc80: "Show in this chat" is genuinely per-chat now — effective = global default
+    // + this chat's override (hm_chat "chat_overrides"); writes target the DURABLE long
+    // id (resume short ids change per session.resume).
+    val prefs = st.chatPrefs.withOverrides(st.chatOverrides[chat.longId].orEmpty())
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     BackHandler(details) { details = false }
     ModalBottomSheet(onDismissRequest = { vm.openChatSettings(false) },
@@ -113,22 +117,22 @@ internal fun VisualSessionSettingsSheet(vm: AppViewModel, st: UiState, chat: Cha
                 SectionCaption("Show in this chat")
                 SettingCard {
                     SessionToggle(Icons.Outlined.Build, "Tool calls", "Shows the tools Hermes uses between messages.",
-                        st.chatPrefs.showToolCalls) { vm.setChatPref("tool_calls", it) }
+                        prefs.showToolCalls) { vm.setChatPref("tool_calls", it, chat.longId) }
                     SettingDivider()
-                    SessionToggle(Icons.Outlined.PhoneAndroid, "Device actions", "Shows calendar, health and other device requests between messages.",
-                        st.chatPrefs.deviceActions) { vm.setChatPref("device_actions", it) }
+                    SessionToggle(Icons.Outlined.PhoneAndroid, "Device actions", "Shows calendar, health and other device requests between messages. Your gateway has no device-request events yet, so nothing shows today.",
+                        prefs.deviceActions) { vm.setChatPref("device_actions", it, chat.longId) }
                     SettingDivider()
                     SessionToggle(Icons.Outlined.Psychology, "Thinking", "Shows the model’s reasoning before it answers, when the model provides it.",
-                        st.chatPrefs.showThinking) { vm.setChatPref("thinking", it) }
+                        prefs.showThinking) { vm.setChatPref("thinking", it, chat.longId) }
                     SettingDivider()
                     SessionToggle(Icons.Outlined.UnfoldLess, "Fold finished turns", "Collapses tool calls and thinking into one row once Hermes has answered.",
-                        st.chatPrefs.foldFinishedTurns) { vm.setChatPref("fold_turns", it) }
+                        prefs.foldFinishedTurns) { vm.setChatPref("fold_turns", it, chat.longId) }
                     SettingDivider()
                     SessionToggle(Icons.Outlined.Link, "Link previews", "Shows a preview card for each web page a reply links to. Previews are loaded by this phone.",
-                        st.chatPrefs.linkPreviews) { vm.setChatPref("link_previews", it) }
+                        prefs.linkPreviews) { vm.setChatPref("link_previews", it, chat.longId) }
                     SettingDivider()
                     SessionToggle(Icons.Outlined.AutoAwesome, "Memory updates", "Shows a note when Hermes updates its memory or skills after a turn.",
-                        st.chatPrefs.memoryUpdates) { vm.setChatPref("memory_updates", it) }
+                        prefs.memoryUpdates) { vm.setChatPref("memory_updates", it, chat.longId) }
                 }
                 Spacer(Modifier.height(24.dp))
             }

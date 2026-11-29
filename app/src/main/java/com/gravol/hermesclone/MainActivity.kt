@@ -1,5 +1,6 @@
 package com.gravol.hermesclone
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -36,11 +37,20 @@ private enum class Screen(val depth: Int) { HOME(0), SETTINGS(1), GATEWAY(1), AR
 
 class MainActivity : ComponentActivity() {
 
+    companion object {
+        /** Set by our OWN notification PendingIntents only (never parsed from a URI):
+         *  the validated session id + display title from a hermex://session/<id> click. */
+        const val EXTRA_OPEN_SESSION = "open.session"
+        const val EXTRA_OPEN_TITLE = "open.title"
+    }
+
     private val vm: AppViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        vm.handleSessionLink(intent.getStringExtra(EXTRA_OPEN_SESSION),
+            intent.getStringExtra(EXTRA_OPEN_TITLE))
         setContent {
             val st by vm.state.collectAsStateWithLifecycle()
             HermesCloneTheme(prefs = st.clonePrefs) {
@@ -116,5 +126,13 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    /** singleTask: notification taps while the activity lives arrive here (warm tap). */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        vm.handleSessionLink(intent.getStringExtra(EXTRA_OPEN_SESSION),
+            intent.getStringExtra(EXTRA_OPEN_TITLE))
     }
 }

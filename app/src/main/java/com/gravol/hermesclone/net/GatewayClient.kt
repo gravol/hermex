@@ -267,12 +267,31 @@ class GatewayClient(rawBaseUrl: String) {
      * content, tool_call_id, tool_calls:[{id, function:{name, arguments}}]}], pagination}.
      * tool rows are folded away (assistant tool_calls pills carry the display); system skipped.
      */
-    suspend fun messages(sessionId: String, limit: Int = 24): Result<List<ChatMsg>> = withContext(Dispatchers.IO) {
+    suspend fun messages(sessionId: String, minTextRows: Int = 24): Result<List<ChatMsg>> = withContext(Dispatchers.IO) {
         runCatching {
-            val root = get("$baseUrl/api/sessions/$sessionId/messages?limit=$limit&order=latest")
-                ?: error("empty response")
-            val arr = (root as? JsonObject)?.get("messages") as? JsonArray ?: JsonArray(emptyList())
-            // Verified live 2026-11-24 (curl with the app's exact limit=24&order=latest):
+            // vc81 session-parity: the official loads ~24 TEXT messages (user/assistant),
+            // not 24 raw rows — the server counts tool rows too, so one raw page of 24
+            // covered only the last turn (verified 2026-11-29: official window reached
+            // back 3 hr 47 min while the clone showed a single turn). Page backwards
+            // until we have minTextRows parsed rows or the session is exhausted.
+            val out = ArrayList<ChatMsg>()
+            var offset = 0
+            val pageSize = 100
+            while (out.count { it.role != "system" } < minTextRows && offset < 1000) {
+                val root = get("$baseUrl/api/sessions/$sessionId/messages?limit=$pageSize&offset=$offset&order=latest")
+                    ?: error("empty response")
+                val arr = (root as? JsonObject)?.get("messages") as? JsonArray ?: JsonArray(emptyList())
+                if (arr.isEmpty()) break
+                out.addAll(0, parseMessageRows(arr)) // older page prepends (pages arrive ascending internally)
+                if (arr.size < pageSize) break
+                offset += pageSize
+            }
+            out
+        }
+    }
+
+    private fun parseMessageRows(arr: JsonArray): List<ChatMsg> {
+        // Verified live 2026-11-24 (curl with the app's exact limit=24&order=latest):
             // rows arrive ASCENDING (oldest first) — no reversal needed.
             // tool_result rows carry tool_call_id + content; index them so history
             // ToolCards get resultText for the artifact scan (official scans results too)
@@ -284,12 +303,17 @@ class GatewayClient(rawBaseUrl: String) {
                 val txt = firstString(el, "content") ?: continue
                 toolResults[tcid] = txt
             }
-            arr.mapNotNull { el ->
+            return arr.mapNotNull { el ->
                 if (el !is JsonObject) return@mapNotNull null
                 val role = firstString(el, "role") ?: return@mapNotNull null
                 if (role == "tool" || role == "system") return@mapNotNull null
-                // server marks rows invisible to chat UI (interrupted turns etc.)
-                if (firstString(el, "display_kind") == "hidden") return@mapNotNull null
+                // server marks rows invisible to chat UI (interrupted turns etc.).
+                // vc81: async_delegation_complete (parent-conversation batch notices) is
+                // also invisible in the official (matched session 2026-11-29: the turn
+                // fold spans right over these rows) — skipping them also lets the
+                // assistant run fold as ONE official turn instead of per-batch pills.
+                if (firstString(el, "display_kind") in setOf("hidden", "async_delegation_complete"))
+                    return@mapNotNull null
                 val content = firstString(el, "content") ?: ""
                 val cards = (el["tool_calls"] as? JsonArray)?.mapNotNull { tc ->
                     if (tc !is JsonObject) return@mapNotNull null
@@ -331,7 +355,6 @@ class GatewayClient(rawBaseUrl: String) {
                     reactions = reactions,
                 )
             }
-        }
     }
 
     /**

@@ -50,7 +50,7 @@ val HmTurnCheck = Color(0xFF29A551)
 val avatarPalette = listOf(Color(0xFF8B5CF6), HmTeal, HmGreen, Color(0xFF5B8DEF), Color(0xFFE45B9A))
 
 @OptIn(ExperimentalTextApi::class)
-private val NunitoFamily = FontFamily(
+internal val NunitoFamily = FontFamily(
     *listOf(400, 500, 600, 700, 800, 900).flatMap { w -> listOf(
         Font(R.font.nunito, weight = FontWeight(w), variationSettings = FontVariation.Settings(FontVariation.weight(w))),
         Font(R.font.nunito_italic, weight = FontWeight(w), style = FontStyle.Italic,
@@ -82,9 +82,7 @@ fun HermesCloneTheme(prefs: ClonePrefs = ClonePrefs(), content: @Composable () -
         resolvePalette(dark, prefs.accent, if (dark) prefs.darkBg else prefs.lightBg,
             if (dark) prefs.darkColors else prefs.lightColors)
     }
-    val font = remember(prefs.typeface) { when (prefs.typeface) {
-        1 -> FontFamily.SansSerif; 2 -> FontFamily.Serif; 3 -> FontFamily.Monospace; else -> NunitoFamily
-    } }
+    val font = remember(prefs.typeface) { AppFonts.family(prefs.typeface) }
     val type = remember(font) { typography(font) }
     val oldDensity = LocalDensity.current
     val density = Density(oldDensity.density, oldDensity.fontScale * appearanceScale(prefs.textSize))

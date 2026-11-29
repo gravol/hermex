@@ -4,12 +4,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Send
@@ -21,11 +24,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gravol.hermesclone.model.*
 import com.gravol.hermesclone.state.AppViewModel
@@ -38,6 +43,7 @@ internal fun AppearanceSettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
     var editing by remember { mutableStateOf<String?>(null) }
     var reset by remember { mutableStateOf(false) }
     var saveOpen by remember { mutableStateOf(false) }
+    var fontPicker by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<SavedTheme?>(null) }
     var deleteTarget by remember { mutableStateOf<SavedTheme?>(null) }
     val custom = themeOverrides(if (palette.dark) cp.darkColors else cp.lightColors)
@@ -108,7 +114,18 @@ internal fun AppearanceSettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
                 }
             }
             SubSectionHeader("Typeface")
-            AppearanceChoices(listOf("Rounded", "System", "Serif", "Mono"), cp.typeface) { vm.setClonePref("typeface", it) }
+            SettingCard {
+                Row(Modifier.fillMaxWidth().clickable { fontPicker = true }
+                    .semantics { contentDescription = "Choose font" }
+                    .padding(horizontal = 18.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Font", color = HmTextPrimary, fontSize = 16.sp)
+                        Text("${fontSpec(cp.typeface).label} · ${fontSpec(cp.typeface).category.name.lowercase()} · tap to browse ${fontCatalog.size} fonts",
+                            color = HmTextMuted, fontSize = 11.sp)
+                    }
+                    Text("Aa", fontFamily = AppFonts.family(cp.typeface), color = HmLiveBlue, fontSize = 24.sp)
+                }
+            }
             SubSectionHeader("Text size")
             SettingCard {
                 Text("${(appearanceScale(cp.textSize) * 100).toInt()}% · scales the app without changing Android settings",
@@ -136,10 +153,11 @@ internal fun AppearanceSettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
                     Row(Modifier.fillMaxWidth().clickable { vm.applyTheme(theme.id) }
                         .semantics { contentDescription = "Apply theme ${theme.name}" }
                         .padding(horizontal = 18.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(26.dp).clip(CircleShape).background(Color(sp.background))
-                            .border(1.dp, HmBorder, CircleShape)) {
-                            Box(Modifier.align(Alignment.BottomEnd).padding(3.dp).size(12.dp)
-                                .clip(CircleShape).background(Color(sp.accent)).border(1.dp, HmBorder, CircleShape))
+                        Row(Modifier.width(44.dp).height(26.dp).clip(RoundedCornerShape(8.dp))
+                            .border(1.dp, HmBorder, RoundedCornerShape(8.dp))) {
+                            listOf(sp.background, sp.surface, sp.bubble, sp.accent).forEach {
+                                Box(Modifier.weight(1f).fillMaxHeight().background(Color(it)))
+                            }
                         }
                         Spacer(Modifier.width(14.dp))
                         Column(Modifier.weight(1f)) {
@@ -174,6 +192,9 @@ internal fun AppearanceSettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
             onApply = { vm.setAppearanceColor(palette.dark, role, it); editing = null },
             onDefault = { vm.setAppearanceColor(palette.dark, role, null); editing = null })
     }
+    if (fontPicker) FontPickerDialog(cp.typeface,
+        onDismiss = { fontPicker = false },
+        onSelect = { vm.setClonePref("typeface", it); fontPicker = false })
     if (reset) AlertDialog(onDismissRequest = { reset = false }, title = { Text("Reset appearance?") },
         text = { Text("Restore System mode, default palettes, Rounded typeface and 100% text size. Chats and connections stay unchanged.") },
         confirmButton = { TextButton(onClick = { vm.resetAppearance(); reset = false }) { Text("Reset") } },
@@ -246,6 +267,66 @@ private fun ChatThemePreview() {
                 modifier = Modifier.weight(1f).padding(horizontal = 12.dp))
             Box(Modifier.size(32.dp).clip(CircleShape).background(HmLiveBlue), contentAlignment = Alignment.Center) {
                 Icon(Icons.Outlined.Send, null, tint = HmOnAccent, modifier = Modifier.size(16.dp))
+            }
+        }
+    }
+}
+
+/** vc82: searchable, category-filtered picker over the bundled font catalog. */
+@Composable
+private fun FontPickerDialog(current: Int, onDismiss: () -> Unit, onSelect: (Int) -> Unit) {
+    var query by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf<FontCategory?>(null) }
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(shape = RoundedCornerShape(20.dp), color = HmSheetSurface, tonalElevation = 6.dp) {
+            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Choose a font", color = HmTextPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                OutlinedTextField(value = query, onValueChange = { query = it }, singleLine = true,
+                    placeholder = { Text("Search ${fontCatalog.size} fonts", color = HmTextMuted) },
+                    textStyle = TextStyle(fontFamily = HmFontFamily),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = HmTextPrimary, unfocusedTextColor = HmTextPrimary))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                    (listOf<Pair<String, FontCategory?>>("All" to null) +
+                        FontCategory.entries.map { it.name to it }).forEach { (label, c) ->
+                        Box(Modifier.clip(CircleShape)
+                            .background(if (category == c) HmRowHighlight else Color.Transparent)
+                            .border(1.dp, if (category == c) HmLiveBlue else HmBorder, CircleShape)
+                            .clickable { category = c }.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                            Text(label, color = if (category == c) HmLiveBlue else HmTextMuted, fontSize = 12.sp)
+                        }
+                    }
+                }
+                val q = query.trim()
+                val filtered = fontCatalog.filter { spec ->
+                    (category == null || spec.category == category) &&
+                        (q.isEmpty() || spec.label.contains(q, ignoreCase = true) ||
+                            spec.category.name.contains(q, ignoreCase = true))
+                }
+                if (filtered.isEmpty()) Text("No fonts match “$q”", color = HmTextMuted, fontSize = 13.sp)
+                LazyColumn(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    items(filtered, key = { it.id }) { spec ->
+                        val selected = spec.id == current
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                            .background(if (selected) HmRowHighlight else Color.Transparent)
+                            .clickable { onSelect(spec.id) }
+                            .semantics { contentDescription = "Font ${spec.label}" }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text("Aa", fontFamily = AppFonts.family(spec.id), color = HmTextPrimary,
+                                fontSize = 22.sp, modifier = Modifier.width(48.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(spec.label, color = HmTextPrimary, fontSize = 15.sp)
+                                Text("The quick brown fox 0123", fontFamily = AppFonts.family(spec.id),
+                                    color = HmTextMuted, fontSize = 13.sp)
+                            }
+                            Text(spec.category.name, color = HmTextMuted, fontSize = 11.sp)
+                            if (selected) Spacer(Modifier.width(8.dp))
+                            if (selected) Icon(Icons.Outlined.Check, null, tint = HmLiveBlue,
+                                modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
             }
         }
     }

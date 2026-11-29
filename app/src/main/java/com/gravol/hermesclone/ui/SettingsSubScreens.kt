@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Extension
@@ -121,8 +122,9 @@ internal fun LookFeelSettingsScreen(vm: AppViewModel, onBack: () -> Unit) =
 
 @Composable
 internal fun ChatSettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
-    // vc70: persisted. "In New Chats" toggles bind to the shared ChatPrefs (the same
-    // store the per-chat sheet uses — clone has no per-chat override layer yet).
+    // vc70: persisted. vc80: "In New Chats" toggles write the GLOBAL ChatPrefs defaults;
+    // the Session Settings sheet writes per-chat overrides (hm_chat "chat_overrides",
+    // keyed by session short id) — matching the caption below, which is now true.
     val st by vm.state.collectAsStateWithLifecycle()
     val cp = st.clonePrefs
     val chat = st.chatPrefs
@@ -202,7 +204,8 @@ internal fun ChatSettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
                     toolCalls) { vm.setChatPref("tool_calls", it) }
                 SettingDivider()
                 ToggleRow("Device actions",
-                    "Shows calendar, health and other device requests between messages.",
+                    "Shows calendar, health and other device requests between messages. " +
+                        "Your gateway has no device-request events yet, so nothing shows today.",
                     deviceActions) { vm.setChatPref("device_actions", it) }
                 SettingDivider()
                 ToggleRow("Thinking",
@@ -231,7 +234,8 @@ internal fun ChatSettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
             SubSectionHeader("Activity")
             SettingCard {
                 ToggleRow("Activity emoji",
-                    "Show an emoji in a group chat's header for what its agents are doing.",
+                    "Show an emoji in a group chat's header for what its agents are doing. " +
+                        "Your gateway has no group chats or activity events yet, so nothing shows today.",
                     activityEmoji) { vm.setClonePref("activity_emoji", it) }
             }
             Spacer(Modifier.height(24.dp))
@@ -291,6 +295,7 @@ internal fun NotificationsSettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
                 }
             }
             NtfyDeliverySection(vm)
+            NtfySessionLinksSection(vm)
             SubSectionHeader("Categories on This Device")
             SettingCard {
                 ToggleRow("Agent Replies", "Applies to topics assigned category=agent.",
@@ -428,6 +433,64 @@ private fun NtfyDeliverySection(vm: AppViewModel) {
             Text("Test Connection only proves the server is reachable and your token can " +
                 "read a topic. It is not proof a push reaches this phone.",
                 color = HmTextMuted, fontSize = 11.sp, lineHeight = 15.sp)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// vc78: Session links — user-configured gateway/profile association for
+// hermex://session/<id> notification deep links (see docs/ntfy-delivery.md).
+// The click URI carries ONLY a session id; identity NEVER comes from the first
+// saved gateway or from message text. Unset = taps open the app with a toast.
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun NtfySessionLinksSection(vm: AppViewModel) {
+    val st by vm.state.collectAsStateWithLifecycle()
+    SubSectionHeader("Session Links")
+    Text("Turn-finished pushes carry a session link. Choose which saved gateway (and profile) " +
+        "opens those sessions and receives notification replies. Nothing is guessed — with no " +
+        "choice here, taps only open the app and replies are not offered.",
+        color = HmTextMuted, fontSize = 12.sp, lineHeight = 16.sp,
+        modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
+    SettingCard {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (st.gateways.isEmpty()) {
+                Text("No saved gateways yet — add one in Settings first.",
+                    color = HmTextMuted, fontSize = 13.sp)
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().clickable { vm.setNtfyLinkGateway("") }) {
+                    Column(Modifier.weight(1f)) {
+                        Text("None", color = HmTextPrimary, fontSize = 15.sp)
+                        Text("Taps open the app only; no inline reply.",
+                            color = HmTextMuted, fontSize = 12.sp)
+                    }
+                    if (st.ntfyLinkGw.isEmpty()) Icon(Icons.Filled.Check, contentDescription = null,
+                        tint = HmLiveBlue, modifier = Modifier.size(18.dp))
+                }
+                st.gateways.forEach { gw ->
+                    SettingDivider()
+                    val selected = st.ntfyLinkGw == gw.id
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().clickable { vm.setNtfyLinkGateway(gw.id) }) {
+                        Column(Modifier.weight(1f)) {
+                            Text(gw.host, color = HmTextPrimary, fontSize = 15.sp)
+                            Text("Sessions open here; replies submit through this gateway.",
+                                color = HmTextMuted, fontSize = 12.sp)
+                        }
+                        if (selected) Icon(Icons.Filled.Check, contentDescription = null,
+                            tint = HmLiveBlue, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+            if (st.ntfyLinkGw.isNotEmpty()) {
+                OutlinedTextField(
+                    value = st.ntfyLinkProfile, onValueChange = { vm.setNtfyLinkProfile(it) },
+                    singleLine = true,
+                    label = { Text("Profile (agent) — blank = default") },
+                    supportingText = { Text("Must own the linked session; a wrong profile fails honestly, it is never guessed.") })
+            }
         }
     }
 }

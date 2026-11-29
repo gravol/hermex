@@ -452,7 +452,7 @@ private fun SearchPillPublic(
                 value = query,
                 onValueChange = onQueryChange,
                 singleLine = true,
-                textStyle = androidx.compose.ui.text.TextStyle(color = HmTextPrimary, fontSize = 15.sp),
+                textStyle = androidx.compose.ui.text.TextStyle(color = HmTextPrimary, fontSize = 15.sp, fontFamily = HmFontFamily),
                 cursorBrush = androidx.compose.ui.graphics.SolidColor(HmPurple),
                 modifier = Modifier.fillMaxWidth().focusRequester(focus),
                 decorationBox = { inner ->

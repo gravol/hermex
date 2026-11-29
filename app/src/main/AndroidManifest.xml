@@ -47,5 +47,16 @@
                 android:name="android:foregroundServiceType_specialUse"
                 android:value="Persistent user-configured ntfy subscription delivering messages from the user's own server" />
         </service>
+        <!-- vc78: inline notification reply. Started ONLY by our own PendingIntent
+             (RemoteInput), never exported. Submits through the authenticated gateway
+             session (session.resume + prompt.submit) — never a blind ntfy inbound POST. -->
+        <service
+            android:name=".ntfy.NtfyReplyService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android:foregroundServiceType_specialUse"
+                android:value="Short-lived authenticated gateway submission for an inline notification reply" />
+        </service>
     </application>
 </manifest>

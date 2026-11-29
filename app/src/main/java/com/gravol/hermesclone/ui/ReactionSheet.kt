@@ -143,7 +143,7 @@ fun ReactionSheet(
                             value = query,
                             onValueChange = { query = it },
                             singleLine = true,
-                            textStyle = androidx.compose.ui.text.TextStyle(color = HmTextPrimary, fontSize = 14.sp),
+                            textStyle = androidx.compose.ui.text.TextStyle(color = HmTextPrimary, fontSize = 14.sp, fontFamily = HmFontFamily),
                             cursorBrush = androidx.compose.ui.graphics.SolidColor(HmLiveBlue),
                             modifier = Modifier.fillMaxWidth(),
                         )

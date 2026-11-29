@@ -32,7 +32,10 @@ class SavedThemesTest {
         val visible = visibleThemes(decodeSavedThemes(raw))
         assertEquals(OFFICIAL_THEME_ID, visible[0].id)
         assertTrue(visible[0].builtIn)
-        assertEquals("x", visible[1].id)
+        // vc82: all curated presets are built-in, pinned before user themes, and "x" survives last
+        assertTrue(visible.dropLast(1).all { it.builtIn })
+        assertEquals("x", visible.last().id)
+        assertFalse(visible.last().builtIn)
     }
 
     @Test fun officialBaselineResolvesToMeasuredOfficialPalette() {

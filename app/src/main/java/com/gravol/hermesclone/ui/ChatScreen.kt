@@ -11,6 +11,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +32,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.border
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyItemScope
@@ -96,7 +98,11 @@ import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextLayoutResult
+import com.gravol.hermesclone.util.LinkPreviewFetcher
+import com.gravol.hermesclone.util.LinkPreviewRules
+import com.gravol.hermesclone.util.MemoryNotes
 import androidx.compose.material.icons.outlined.ArrowForwardIos
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BasicAlertDialog
 import androidx.compose.material3.BottomSheetDefaults
@@ -201,8 +207,22 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
     // turns the view froze at the top of the streaming item with newest text below the
     // fold ("auto scroll isn't working"). Hoist the same filter here and target the REAL
     // rendered count.
-    val turnMap = remember(chat.messages) {
-        val map = HashMap<String, Triple<String, List<ToolCard>, Pair<Long, Long>?>>()
+    // vc81 session-parity (matched session 20261128_225404_1a496a, official 1.0.0-49):
+    // a completed multi-round-trip turn is ONE plain row — "Worked for <user->end> · N
+    // messages ›" + divider; every message but the LAST is hidden until expanded, and
+    // expansion shows the messages themselves (VERIFIED: official expanded fold renders
+    // the hidden assistant bodies inline, not tool rows). Duration is wall-clock from
+    // the preceding user row to the turn end (official showed 3 hr, 47 min for a turn
+    // our old pill labeled "44 sec · 4 tools"). Streaming turns keep live rendering.
+    data class TurnGroup(val anchor: String, val tools: List<ToolCard>,
+                         val hidden: List<ChatMsg>, val wallSec: Int?)
+    // vc83: effective "Show in this chat" prefs for THIS chat (global + per-chat override),
+    // hoisted above the render filter so the "Memory updates" gate can use it.
+    // Keyed by the DURABLE long id — session.resume short ids are per-resume and change.
+    val effPrefs = st.chatPrefs.withOverrides(st.chatOverrides[chat.longId].orEmpty())
+    val (turnMap, hiddenTurnKeys) = remember(chat.messages) {
+        val map = HashMap<String, TurnGroup>()
+        val hiddenKeys = HashSet<String>()
         val msgs = chat.messages
         var i = 0
         while (i < msgs.size) {
@@ -211,23 +231,34 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
                 while (j < msgs.size && msgs[j].role == "assistant") j++
                 val run = msgs.subList(i, j).toList()
                 val tools = run.flatMap { it.tools }
-                if (tools.isNotEmpty()) {
-                    val anchor = run.first { it.tools.isNotEmpty() }.key
-                    val stamps = run.mapNotNull { it.ts }.sorted()
-                    val span = if (stamps.size >= 2) stamps.first() to stamps.last() else null
-                    run.forEach { map[it.key] = Triple(anchor, tools, span) }
+                if (tools.isNotEmpty() && run.size > 1 && run.none { it.streaming }) {
+                    val anchor = run.first().key
+                    val hidden = run.dropLast(1).filter { it.content.isNotEmpty() }
+                    val userTs = msgs.getOrNull(i - 1)?.takeIf { it.role == "user" }?.ts
+                    val endTs = run.last().ts
+                    // ChatMsg.ts is EPOCH SECONDS (server float timestamps parsed
+                    // with toLong()) — no /1000 here (the old span code knew)
+                    val wallSec = if (userTs != null && endTs != null)
+                        (endTs - userTs).toInt().coerceAtLeast(0) else null
+                    run.forEach { map[it.key] = TurnGroup(anchor, tools, hidden, wallSec) }
+                    run.dropLast(1).forEach { if (it.key != anchor) hiddenKeys += it.key } // anchor stays rendered (it carries the pill)
                 }
                 i = j
             } else i++
         }
-        map
+        map to hiddenKeys
     }
     // official folds tool-only/thinking-only round-trips into the turn summary —
     // blank-content rows render NOTHING unless they carry the turn pill (VERIFIED
     // vs official 2026-11-27: clone was showing bare "Thought" shells per round-trip)
+    // vc83: "Memory updates" gate — review.summary note rows (role "system") render only
+    // while the effective per-chat preference is ON (global default + this chat's override).
     val renderedMsgs = chat.messages.filter { m ->
-        m.role != "assistant" || m.content.isNotEmpty() || m.streaming ||
-            (turnMap[m.key]?.let { it.first == m.key && it.second.isNotEmpty() } == true)
+        m.key !in hiddenTurnKeys &&
+            (m.role != MemoryNotes.ROLE || effPrefs.memoryUpdates) &&
+            (
+            m.role != "assistant" || m.content.isNotEmpty() || m.streaming ||
+                (turnMap[m.key]?.let { it.anchor == m.key && it.tools.isNotEmpty() } == true))
     }
     val totalItems = renderedMsgs.size + if (chat.streaming != null) 1 else 0
     // Follow-the-stream intent. canScrollForward alone is wrong: the list GROWS before the
@@ -241,8 +272,14 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
     // Chat open: land at the bottom once, unconditionally (the incremental follow guard below
     // is correct but useless if the chat opened at the top — vc37/38 regression: initial
     // bottom-scroll relied on racing the effect before first layout, which the emulator lost).
-    var didInitialScroll by remember(chat.shortId, chat.resyncTick) { mutableStateOf(false) }
-    LaunchedEffect(chat.shortId, chat.resyncTick, chat.messages.size) {
+    // vc81 session-parity: the initial bottom-scroll must NOT re-arm on resyncTick.
+    // A live session (the parent conversation streams while you read it) resyncs every
+    // few seconds; resetting this flag yanked the reader back to the bottom mid-drag
+    // (VERIFIED on-device 2026-11-29: drags registered, idx never moved). The official
+    // holds the reader's position across silent updates; only OPENING a chat anchors
+    // to the bottom (shortId key keeps the vc38 slow-device fix).
+    var didInitialScroll by remember(chat.shortId) { mutableStateOf(false) }
+    LaunchedEffect(chat.shortId, chat.messages.size) {
         if (!didInitialScroll && chat.messages.isNotEmpty()) {
             listState.scrollToItem((renderedMsgs.size - 1).coerceAtLeast(0), 10_000_000)
             didInitialScroll = true
@@ -360,6 +397,44 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
         if (Regex("^/home/[^/]+$").matches(cwd)) "Home Folder" else "Custom"
     } ?: "Home Folder"
 
+    // vc80: Settings>Chat "Workspace location" consumer — a real header subline under
+    // the agent/title. ON = the actual folder the chat works in (session.resume info.cwd).
+    // OFF = the chat's project (git_repo_root else cwd from the roster row) — shown ONLY
+    // when one actually exists; never a fabricated folder/project, never a placeholder.
+    val workspaceSub: String? = if (st.clonePrefs.workspaceLoc) {
+        chat.currentCwd?.takeIf { it.isNotBlank() }?.let { folderName(it) }
+    } else {
+        chat.row?.takeIf { it.gitRepoRoot.isNotBlank() || it.cwd.isNotBlank() }
+            ?.let { folderName(it.gitRepoRoot.ifBlank { it.cwd }) }
+    }
+    // vc80: effective prefs — defined above (hoisted for the vc83 memory-note render gate).
+
+    // vc80: "Open links in Hermes Agent" — link clicks finally have a destination.
+    // ON → bounded in-app WebView (no JS, http/https only). OFF → system browser.
+    // Session deep links (URLs referencing a KNOWN session id) always route in-app.
+    val ctx = LocalContext.current
+    var webUrl by remember { mutableStateOf<String?>(null) }
+    fun openExternalUrl(u: String) {
+        runCatching {
+            ctx.startActivity(
+                android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(u))
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }.onFailure { vm.showToast("No app can open this link") }
+    }
+    fun openMessageUrl(url: String) {
+        val norm = com.gravol.hermesclone.util.LinkPreviewRules.normalize(url) ?: return
+        val sid = runCatching {
+            val uri = java.net.URI(norm)
+            ((uri.path ?: "") + "/" + (uri.fragment ?: ""))
+                .split('/', '?', '&', '=').asSequence()
+                .map { it.trim() }.filter { it.length >= 8 }
+                .firstNotNullOfOrNull { vm.knownSessionLongId(it) }
+        }.getOrNull()
+        if (sid != null) { vm.openChatById(sid, chat.profile.ifBlank { "default" }, null); return }
+        if (st.clonePrefs.openInHermes) webUrl = norm else openExternalUrl(norm)
+    }
+
     androidx.compose.material3.Scaffold(
         topBar = {
             // vc49 header: inline left row — back | avatar + title | More (no floating pill)
@@ -379,15 +454,22 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
                 Spacer(Modifier.width(12.dp))
                 AgentAvatar(name = agentName, bitmap = st.avatars[chat.profile], avatarSize = 36.dp)
                 Spacer(Modifier.width(12.dp))
-                Text(
-                    if (chat.messages.isEmpty() && chat.agentLanding) agentName
-                    else if (chat.title == "New session") "New Session" else chat.title.ifBlank { agentName },
-                    fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
-                    color = HmTextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { vm.openChatSettings(true) },
-                )
+                Column(Modifier.weight(1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { vm.openChatSettings(true) }) {
+                    Text(
+                        if (chat.messages.isEmpty() && chat.agentLanding) agentName
+                        else if (chat.title == "New session") "New Session" else chat.title.ifBlank { agentName },
+                        fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
+                        color = HmTextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    // vc80 "Workspace location": actual folder (ON) / actual project (OFF,
+                    // only when one exists) under the agent's name. Nothing when unknown.
+                    workspaceSub?.let {
+                        Text(it, fontSize = 12.sp, color = HmTextMuted, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
+                    }
+                }
                 Box {
                 Box(
                     Modifier.size(44.dp).clip(CircleShape).background(HmSurface)
@@ -550,15 +632,20 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
                 ) {
                     items(renderedMsgs, key = { it.key }) { msg ->
                         val turn = turnMap[msg.key]
-                        val isAnchor = turn != null && turn.first == msg.key
+                        val isAnchor = turn != null && turn.anchor == msg.key
                         MessageRow(
                             msg,
-                            turnTools = if (isAnchor) turn!!.second else emptyList(),
-                            turnDurationSec = if (isAnchor) turn!!.third?.let { (it.second - it.first).toInt() } else null,
-                            showTools = (turn == null || isAnchor) && st.chatPrefs.showToolCalls,
+                            turnTools = if (isAnchor) turn!!.tools else emptyList(),
+                            turnDurationSec = if (isAnchor) turn!!.wallSec else null,
+                            turnHidden = if (isAnchor) turn!!.hidden else emptyList(),
+                            showTools = (turn == null || isAnchor) && effPrefs.showToolCalls,
                             showActions = !(msg.role == "assistant" && msg.content.isEmpty()),
-                            showThinking = st.chatPrefs.showThinking,
-                            defaultExpandTurn = !st.chatPrefs.foldFinishedTurns,
+                            showThinking = effPrefs.showThinking,
+                            defaultExpandTurn = !effPrefs.foldFinishedTurns,
+                            chatStyle = st.clonePrefs.chatStyle,
+                            streamReplies = st.clonePrefs.streamReplies,
+                            linkPreviews = effPrefs.linkPreviews,
+                            onUrl = ::openMessageUrl,
                             showRegenerate = msg.key == lastAssistantKey,
                             onCopy = {
                                 clipboard.setText(AnnotatedString(msg.content))
@@ -576,9 +663,13 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
                     if (s != null) {
                         item(key = "streaming") {
                             MessageRow(s,
-                                showTools = st.chatPrefs.showToolCalls,
-                                showThinking = st.chatPrefs.showThinking,
-                                defaultExpandTurn = !st.chatPrefs.foldFinishedTurns)
+                                showTools = effPrefs.showToolCalls,
+                                showThinking = effPrefs.showThinking,
+                                chatStyle = st.clonePrefs.chatStyle,
+                                streamReplies = st.clonePrefs.streamReplies,
+                                linkPreviews = effPrefs.linkPreviews,
+                                onUrl = ::openMessageUrl,
+                                defaultExpandTurn = !effPrefs.foldFinishedTurns)
                         }
                     }
                 }
@@ -609,6 +700,11 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
     }
     if (chat.settingsSheet) VisualSessionSettingsSheet(vm, st, chat, workspaceLabel)
     if (workspaceSheet) WorkspacePickerSheet(workspaceLabel, onDismiss = { workspaceSheet = false })
+    // vc80: in-app browser ("Open links in Hermes Agent" ON). Rendered last so it
+    // covers the transcript+composer; its own BackHandler wins (registered later).
+    webUrl?.let { u ->
+        InAppBrowser(initialUrl = u, onClose = { webUrl = null }, onOpenExternal = ::openExternalUrl)
+    }
     if (chat.renameTarget) ChatRenameDialog(vm, chat.title)
 
     // vc49: "Add Reaction" emoji sheet (official49-react-picker.png)
@@ -1048,7 +1144,7 @@ private fun ClarifyBody(vm: AppViewModel, srq: PendingSrq) {
  *  pipe tables rendered as rounded cards (header #131331 / body #070727, centered
  *  columns) instead of raw pipe text (shot official49-chat-scroll2.png). */
 @Composable
-private fun MdText(raw: String) {
+private fun MdText(raw: String, onUrl: (String) -> Unit = {}) {
     val blocks = raw.split("```")
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         blocks.forEachIndexed { i, block ->
@@ -1088,12 +1184,15 @@ private fun MdText(raw: String) {
                         when {
                             h != null -> {
                                 val level = h.groupValues[1].length
-                                Text(inlineMd(h.groupValues[2]), color = HmTextPrimary,
+                                LinkableText(inlineMd(h.groupValues[2]), onUrl, color = HmTextPrimary,
                                     fontSize = (19 - level).coerceIn(14, 18).sp,
                                     fontWeight = FontWeight.Bold, lineHeight = 24.sp,
                                     modifier = Modifier.padding(top = 4.dp))
                             }
-                            l.isNotBlank() -> Text(inlineMd(l), color = HmTextPrimary, fontSize = 17.sp, lineHeight = 24.sp)
+                            // vc81: official body pitch measured 56.5px @density356 on the
+                            // matched session = 25.4dp ≈ 17sp × 1.5 (clone was 54px/24sp)
+                            l.isNotBlank() -> LinkableText(inlineMd(l), onUrl, color = HmTextPrimary,
+                                fontSize = 17.sp, lineHeight = 25.5.sp)
                         }
                         j++
                     }
@@ -1144,20 +1243,36 @@ private fun TableCard(header: List<String>, body: List<List<String>>) {
     }
 }
 
+/** vc80: string-annotation tag for clickable links inside message text. */
+private const val TAG_URL = "hmurl"
+
 @Composable
 private fun inlineMd(line: String): AnnotatedString = buildAnnotatedString {
     var i = 0
     while (i < line.length) {
         when {
-            // [label](url) → label in blue (official renders links tautly; opening the
-            // URL is a browser intent — NOTES: not wired to keep this pass UI-only)
+            // [label](url) → label in blue + clickable (vc80: real destination —
+            // Settings ▸ Chat ▸ "Open links in Hermes Agent" decides in-app vs browser)
             line[i] == '[' -> {
                 val close = line.indexOf("](", i + 1)
                 val end = if (close > 0) line.indexOf(')', close + 2) else -1
                 if (end > 0) {
+                    val url = com.gravol.hermesclone.util.LinkPreviewRules
+                        .normalize(line.substring(close + 2, end))
+                    val start = length
                     withStyle(SpanStyle(color = HmLiveBlue)) { append(line.substring(i + 1, close)) }
+                    if (url != null) addStringAnnotation(TAG_URL, url, start, length)
                     i = end + 1
                 } else { append(line[i]); i++ }
+            }
+            // bare http(s) URL → blue + clickable
+            line[i] == 'h' && com.gravol.hermesclone.util.LinkPreviewRules.bareUrlAt(line, i) != null -> {
+                val bare = com.gravol.hermesclone.util.LinkPreviewRules.bareUrlAt(line, i)!!
+                val url = com.gravol.hermesclone.util.LinkPreviewRules.normalize(bare.first)
+                val start = length
+                withStyle(SpanStyle(color = HmLiveBlue)) { append(line.substring(i, bare.second)) }
+                if (url != null) addStringAnnotation(TAG_URL, url, start, length)
+                i = bare.second
             }
             line.startsWith("**", i) -> {
                 val end = line.indexOf("**", i + 2)
@@ -1183,22 +1298,123 @@ private fun inlineMd(line: String): AnnotatedString = buildAnnotatedString {
     }
 }
 
+/**
+ * vc80: Text with clickable link annotations. Compose 1.7.6 has no SpanStyle click
+ * style (same pattern as the vc52 hero workspace chip): capture the layout, hit-test
+ * the tap offset, look up the "hmurl" string annotation at that character.
+ */
+@Composable
+private fun LinkableText(
+    text: AnnotatedString,
+    onUrl: (String) -> Unit,
+    color: androidx.compose.ui.graphics.Color,
+    fontSize: androidx.compose.ui.unit.TextUnit,
+    lineHeight: androidx.compose.ui.unit.TextUnit,
+    fontWeight: FontWeight? = null,
+    modifier: Modifier = Modifier,
+) {
+    var layout by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
+    Text(
+        text, color = color, fontSize = fontSize, lineHeight = lineHeight, fontWeight = fontWeight,
+        onTextLayout = { layout = it },
+        modifier = modifier.pointerInput(text) {
+            detectTapGestures { offset ->
+                val l = layout ?: return@detectTapGestures
+                val idx = l.getOffsetForPosition(offset)
+                text.getStringAnnotations(TAG_URL, idx, idx).firstOrNull()
+                    ?.let { onUrl(it.item) }
+            }
+        },
+    )
+}
+
+/** basename of a folder path with the same Home mapping as SessionRow.project. */
+private fun folderName(path: String): String {
+    val base = path.trimEnd('/').substringAfterLast('/')
+    return when {
+        base.isBlank() || base == "/" || base.equals("jeff", true) -> "Home"
+        else -> base
+    }
+}
+
+/**
+ * vc80 "Link previews": real metadata card for one web link in a completed assistant
+ * reply. Fetch is off-main, cancellable (LaunchedEffect), cached (LruCache 50) and only
+ * ever runs while the toggle is on. Error / blocked / non-html → NOTHING renders (never
+ * a fake preview). The card itself opens the link through the same openMessageUrl path.
+ */
+@Composable
+private fun LinkPreviewCard(url: String, onOpen: (String) -> Unit) {
+    var outcome by remember(url) {
+        mutableStateOf<LinkPreviewFetcher.Outcome?>(com.gravol.hermesclone.util.LinkPreviewFetcher.peek(url))
+    }
+    LaunchedEffect(url) {
+        if (outcome == null) outcome = com.gravol.hermesclone.util.LinkPreviewFetcher.fetch(url)
+    }
+    val p = (outcome as? LinkPreviewFetcher.Outcome.Ok)?.preview ?: return
+    Column(
+        Modifier.fillMaxWidth().padding(top = 2.dp)
+            .clip(RoundedCornerShape(12.dp)).background(HmSurface)
+            .border(1.dp, HmBorder.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+            .clickable { onOpen(url) }.padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.Link, null, tint = HmLiveBlue, modifier = Modifier.size(13.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(p.siteName ?: p.host, color = HmTextMuted, fontSize = 11.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        p.title?.let {
+            Text(it, color = HmTextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        p.description?.let {
+            Text(it, color = HmTextMuted, fontSize = 12.sp, lineHeight = 16.sp,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
 @Composable
 private fun MessageRow(
     msg: ChatMsg,
     turnTools: List<ToolCard> = emptyList(),
     turnDurationSec: Int? = null,
+    turnHidden: List<ChatMsg> = emptyList(),
     showTools: Boolean = true,
     showThinking: Boolean = true,
     defaultExpandTurn: Boolean = false,
     showActions: Boolean = false,
     showRegenerate: Boolean = false,
+    // vc79: Settings>Chat consumers. chatStyle 0=Standard (plain, official default),
+    // 1=Bubbles (assistant body in a chat card). streamReplies=false suppresses the
+    // growing answer text until message.complete — the whole reply appears at once.
+    chatStyle: Int = 0,
+    streamReplies: Boolean = true,
+    // vc80: "Link previews" gate + link-click destination callback
+    linkPreviews: Boolean = true,
+    onUrl: (String) -> Unit = {},
     onCopy: () -> Unit = {},
     onReact: () -> Unit = {},
     onBranch: () -> Unit = {},
     onRegenerate: () -> Unit = {},
     onEdit: () -> Unit = {},
 ) {
+    // vc83: "Memory updates" note row (review.summary). The producer text already carries
+    // the 💾 glyph and the honest summary ("💾 Self-improvement review: …") — we render it
+    // verbatim, muted, like the official TUI's system line. Never grouped into a turn,
+    // no action row, no link previews (it's a local note, not a reply).
+    if (msg.role == MemoryNotes.ROLE) {
+        Text(
+            msg.content,
+            color = HmTextMuted,
+            fontSize = 13.sp,
+            lineHeight = 18.sp,
+            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        )
+        return
+    }
     if (msg.role == "user") {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
             Box(
@@ -1208,7 +1424,12 @@ private fun MessageRow(
                     .background(HmUserBubble)
                     .padding(horizontal = 15.dp, vertical = 10.dp),
             ) {
-                Text(msg.content, color = HmTextPrimary, fontSize = 17.sp, lineHeight = 24.sp)
+                // vc78: substring selection + system Copy inside the user pill
+                // (long-press → handles → Copy). The whole-message Copy action row
+                // below is unchanged.
+                SelectionContainer {
+                    Text(msg.content, color = HmTextPrimary, fontSize = 17.sp, lineHeight = 24.sp)
+                }
             }
             if (msg.reactions.isNotEmpty()) ReactionChips(msg.reactions.map { it.emoji })
             Row(horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -1230,7 +1451,7 @@ private fun MessageRow(
     Column(Modifier.fillMaxWidth()) {
         // vc49: thoughts render inline under a collapsible "Thought" heading (gray),
         // not a separate card (shot official49-chat-scroll2.png). Default collapsed.
-        if (showThinking && msg.reasoning.isNotBlank() && (msg.content.isNotEmpty() || msg.streaming)) {
+        if (showThinking && msg.reasoning.isNotBlank() && turnHidden.isEmpty() && (msg.content.isNotEmpty() || msg.streaming)) {
             // Official behavior (Jeff 2026-11-27): while streaming, the thought is OPEN by
             // default, capped to ~4 lines, and auto-scrolls internally as reasoning arrives;
             // tap ANYWHERE on the card to collapse; auto-collapses when the turn completes.
@@ -1279,10 +1500,44 @@ private fun MessageRow(
         if (showTools && (turnTools.isNotEmpty() || msg.tools.isNotEmpty())) {
             TurnPill(if (turnTools.isNotEmpty()) turnTools else msg.tools,
                 key = msg.key, defaultExpanded = defaultExpandTurn, durationSec = turnDurationSec,
+                hiddenMsgs = turnHidden, onUrl = onUrl,
                 modifier = Modifier.padding(bottom = 6.dp))
         }
-        if (msg.content.isNotEmpty()) {
-            MdText(msg.content)
+        // vc79: streamReplies=Off → the growing answer is not painted until the turn
+        // completes (whole reply appears at once). Thinking/tool rows and the composer
+        // activity bar are untouched — the user still sees that Hermes is working.
+        // vc81: the fold anchor's own body lives INSIDE the expanded pill (official);
+        // the row itself paints only the plain summary row.
+        if (msg.content.isNotEmpty() && turnHidden.isEmpty() && !(msg.streaming && !streamReplies)) {
+            // vc78: selectable body — paragraphs, headings, inline code, tables and
+            // fenced code blocks all live inside ONE SelectionContainer per message.
+            // Skipped while streaming (token-by-token replacement makes handles
+            // thrash); the finished message is selectable the moment it settles.
+            val body: @Composable () -> Unit = {
+                if (msg.streaming) MdText(msg.content, onUrl)
+                else SelectionContainer { MdText(msg.content, onUrl) }
+            }
+            if (msg.role == "assistant" && chatStyle == 1) {
+                // Bubbles: official assistant chat card (measured #272740 on the
+                // Official palette → theme-aware HmSheetSurface.card token).
+                Column(
+                    Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(HmSheetSurface)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                ) { body() }
+            } else body()
+        }
+        // vc80 "Link previews": real preview cards for web links in the COMPLETED
+        // assistant text (code excluded, ≤3 per message). Off or failed fetch → zero
+        // cards and zero network. User clicks on the link text/card always work.
+        if (msg.role == "assistant" && !msg.streaming && linkPreviews && msg.content.isNotBlank()) {
+            val links = remember(msg.content) { LinkPreviewRules.extractLinks(msg.content).take(3) }
+            if (links.isNotEmpty()) {
+                Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    links.forEach { LinkPreviewCard(it, onUrl) }
+                }
+            }
         }
         // Live activity belongs only above the composer. Keep the writing cursor,
         // but never duplicate the Thinking/tool caption or empty-row spinner here.
@@ -1368,13 +1623,51 @@ private fun userStamp(epochSec: Long): String =
  */
 @Composable
 private fun TurnPill(tools: List<ToolCard>, key: String, defaultExpanded: Boolean = false,
-                     durationSec: Int? = null, modifier: Modifier = Modifier) {
+                     durationSec: Int? = null, hiddenMsgs: List<ChatMsg> = emptyList(),
+                     onUrl: (String) -> Unit = {}, modifier: Modifier = Modifier) {
     var expanded by remember(key) { mutableStateOf(defaultExpanded) }
     val commands = tools.count { it.name == "terminal" }
     val others = tools.size - commands
     val allDone = tools.all { it.done }
-    // Official collapsed summary reads "Worked for 5 min, 58 sec · 6 tools" (VERIFIED
-    // 2026-11-27); the expanded detail card keeps the "Ran N commands..." phrasing.
+    // vc81 official-fold variant (matched session, official 1.0.0-49): plain muted row,
+    // no capsule, no check icon; caption counts HIDDEN MESSAGES, duration is wall-clock
+    // user->turn-end ("Worked for 3 hr, 47 min · 4 messages" VERIFIED); chevron sits
+    // right after the text (› collapsed, ⌄ expanded) with a divider under the row;
+    // expanding paints the hidden assistant bodies inline, not tool rows.
+    if (hiddenMsgs.isNotEmpty()) {
+        val dur = durationSec?.let {
+            when {
+                it >= 3600 -> "%d hr, %d min".format(it / 3600, (it % 3600) / 60)
+                it >= 60 -> "%d min, %d sec".format(it / 60, it % 60)
+                else -> "%d sec".format(it)
+            }
+        }
+        val n = hiddenMsgs.size
+        val label = "Worked for ${dur ?: "…"} · $n ${if (n == 1) "message" else "messages"}"
+        Column(modifier.fillMaxWidth()) {
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                    .clickable { expanded = !expanded }
+                    .padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(label, color = HmTextMuted, fontSize = 13.sp)
+                Spacer(Modifier.width(6.dp))
+                Icon(if (expanded) Icons.Outlined.ExpandMore else Icons.Outlined.ArrowForwardIos,
+                    contentDescription = null, tint = HmTextMuted, modifier = Modifier.size(12.dp))
+            }
+            HorizontalDivider(color = HmBorder.copy(alpha = 0.35f), thickness = 1.dp)
+            AnimatedVisibility(visible = expanded) {
+                Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                    hiddenMsgs.forEach { SelectionContainer { MdText(it.content, onUrl) } }
+                }
+            }
+        }
+        return
+    }
+    // Legacy single-message/live pill: official pre-fold phrasing "Worked for 5 min,
+    // 58 sec · 6 tools" (VERIFIED 2026-11-27); expanded detail card keeps the
+    // "Ran N commands..." rows.
     val label = if (durationSec != null) {
         val dur = if (durationSec >= 60)
             "%d min, %d sec".format(durationSec / 60, durationSec % 60)
@@ -1579,8 +1872,11 @@ private fun ChatComposer(
     // closes the instant a space completes the command word ("/steer " -> gone, stays gone
     // while typing the argument). We used to keep it open whenever the FIRST word was a
     // slash, so the outside-tap catcher sat over the send button for the whole message.
+    // vc79: the `&& enabled` clause is GONE — the official app intercepts slash locally
+    // BEFORE any session/ws gating (/help works with no session), and the popup is pure
+    // local UI. Previously a session-less draft or an in-flight send killed the popup.
     val slashOpen = !slashDismissed && slashToken.startsWith("/") &&
-        text.none { it.isWhitespace() } && slashItems.isNotEmpty() && enabled
+        text.none { it.isWhitespace() } && slashItems.isNotEmpty()
     LaunchedEffect(text) {
         // vc59: reset dismissal only when the TOKEN changes — the old unconditional reset
         // re-opened the popup right after accepting a row (token "/ste" -> "/steer"),
@@ -1591,7 +1887,17 @@ private fun ChatComposer(
         delay(180) // official popup lands a beat after typing — debounce keeps WS quiet
         if (text.takeWhile { !it.isWhitespace() } != slashToken) return@LaunchedEffect
         vm.warmSlashCatalog()
-        val (items, rf) = vm.slashCompletions(slashToken)
+        var (items, rf) = vm.slashCompletions(slashToken)
+        if (text.takeWhile { !it.isWhitespace() } != slashToken) return@LaunchedEffect
+        if (items.isEmpty()) {
+            // vc79 hardening: an empty first result used to keep the popup DEAD until
+            // the token changed — if the WS was mid-reconnect the user saw "no popup at
+            // all" and typing more couldn't recover it. Retry once after a beat.
+            delay(600)
+            if (text.takeWhile { !it.isWhitespace() } != slashToken) return@LaunchedEffect
+            val retry = vm.slashCompletions(slashToken)
+            if (text.takeWhile { !it.isWhitespace() } == slashToken) { items = retry.first; rf = retry.second }
+        }
         if (text.takeWhile { !it.isWhitespace() } == slashToken) {
             slashItems = items
             slashReplaceFrom = rf ?: slashToken.length

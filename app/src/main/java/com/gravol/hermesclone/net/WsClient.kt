@@ -120,6 +120,19 @@ class WsClient(
     var onOpen: (() -> Unit)? = null
     var onClosed: ((code: Int, reason: String) -> Unit)? = null
     var onEvent: ((type: String, sessionId: String?, payload: JsonElement, seq: Long?) -> Unit)? = null
+    // vc78 review-fix: additive fan-out so the inline-reply service can watch events on
+    // the APP-OWNED socket (ReplyTransportHub) without clobbering the chat's onEvent.
+    // Listeners are invoked after the primary handler; removal is the caller's duty.
+    private val eventListeners = java.util.concurrent.CopyOnWriteArrayList<
+        (type: String, sessionId: String?, payload: JsonElement, seq: Long?) -> Unit>()
+
+    fun addEventListener(listener: (type: String, sessionId: String?, payload: JsonElement, seq: Long?) -> Unit) {
+        eventListeners.add(listener)
+    }
+
+    fun removeEventListener(listener: (type: String, sessionId: String?, payload: JsonElement, seq: Long?) -> Unit) {
+        eventListeners.remove(listener)
+    }
     // vc71: aggregated delta-event counts for the debug ring (flushed on the next
     // non-delta event so token floods don't blow the ring).
     private val deltaCounts = HashMap<String, Long>()
@@ -318,6 +331,7 @@ class WsClient(
                         com.gravol.hermesclone.util.DebugLog.WS, "← event $type sid=${sessionId ?: "-"}")
                 }
                 onEvent?.invoke(type, sessionId, payload, seq)
+                eventListeners.forEach { l -> runCatching { l(type, sessionId, payload, seq) } }
             }
 
             idEl is JsonPrimitive && idEl.isString -> {
