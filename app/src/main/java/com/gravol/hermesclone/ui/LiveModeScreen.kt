@@ -114,6 +114,22 @@ fun LiveModeScreen(st: UiState, vm: AppViewModel, onBack: () -> Unit) {
             Text(caption, color = Color.White.copy(alpha = 0.55f), fontSize = 14.sp,
                 textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
 
+            // vc87: live input meter — a dead mic (GrapheneOS mic toggle,
+            // permission revoked) shows a flat bar instead of silence.
+            if (phase == LivePhase.LISTENING || phase == LivePhase.PAUSED) {
+                Box(
+                    Modifier.padding(top = 18.dp)
+                        .width(200.dp).height(6.dp).clip(RoundedCornerShape(3.dp))
+                        .background(Color.White.copy(alpha = 0.10f)),
+                ) {
+                    Box(
+                        Modifier.fillMaxWidth((st.liveLevel * 2.2f).coerceIn(0.01f, 1f))
+                            .height(6.dp).clip(RoundedCornerShape(3.dp))
+                            .background(if (st.liveLevel > 0.03f) HmLiveBlue else Color(0xFFFFB74D)),
+                    )
+                }
+            }
+
             if (!st.liveNote.isNullOrBlank()) {
                 Text(st.liveNote, color = Color(0xFFFFB74D), fontSize = 13.sp,
                     textAlign = TextAlign.Center, modifier = Modifier.padding(top = 14.dp))

@@ -244,6 +244,7 @@ data class UiState(
     val liveTranscript: String = "",   // last thing the user said
     val liveReply: String = "",        // reply being read aloud / shown
     val liveNote: String? = null,      // errors, no-TTS-engine banner
+    val liveLevel: Float = 0f,         // vc87: live mic input level 0..1 (meter + diagnostics)
     val renameTarget: Pair<SessionRow, String>? = null, // row to profile
     val toast: String? = null,
     // vc69: composer dictation (record locally -> gateway voice.transcribe)
@@ -2049,6 +2050,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 .onFailure { err ->
                     _state.update { st -> st.copy(liveNote = "mic unavailable: ${err.message}") }
                 }.getOrNull()
+            _state.update { st -> st.copy(liveLevel = 0f) }
             if (liveStop) return
             if (wav == null) continue  // no speech / error — keep listening
 
@@ -2123,24 +2125,62 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             var silentFrames = 0
             var leadFrames = 0
             val start = System.currentTimeMillis()
+            // vc87: adaptive VAD. The first ~2.5 s calibrate against THIS mic in
+            // THIS room: threshold = clamp(3x the 70th-percentile frame energy,
+            // 250, 2000). A fixed 500 guessed threshold missed quiet/cased mics
+            // entirely (10a report: "mic doesn't seem to work"). Frame RMS also
+            // feeds the on-screen meter + the DICT debug ring, so a dead mic
+            // (GrapheneOS mic toggle -> all-zero reads) is visible, not silent.
+            val calib = java.util.TreeMap<Int, Int>()  // rms histogram for percentile
+            var calibFrames = 0
+            var threshold = 500
+            var maxRms = 0
+            var lastLevelAt = 0L
+            var lastLogAt = 0L
             while (!liveStop && System.currentTimeMillis() - start < 60_000L) {
                 val n = rec.read(frame, 0, frame.size)
                 if (n <= 0) { if (n < 0) break; continue }
                 var sum = 0L
                 for (i in 0 until n) { val v = frame[i].toInt(); sum += v.toLong() * v }
                 val rms = kotlin.math.sqrt(sum.toDouble() / n).toInt()
+                if (rms > maxRms) maxRms = rms
+                val now = System.currentTimeMillis()
+                if (now - lastLevelAt > 250) {
+                    lastLevelAt = now
+                    val lvl = (rms / 32767f).coerceIn(0f, 1f)
+                    _state.update { st -> st.copy(liveLevel = lvl) }
+                }
+                if (now - lastLogAt > 1000) {
+                    lastLogAt = now
+                    DebugLog.log(DebugLog.DICT, "live vad: rms=$rms max=$maxRms thr=$threshold calib=$calibFrames")
+                }
                 val bb = java.nio.ByteBuffer.allocate(n * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
                 for (i in 0 until n) bb.putShort(frame[i])
                 out.write(bb.array())
-                if (rms >= 500) {
-                    speechStarted = true
-                    silentFrames = 0
-                } else if (speechStarted) {
-                    silentFrames++
-                    if (silentFrames >= 12) break  // 1.2 s of silence sends
-                } else {
+                if (!speechStarted) {
                     leadFrames++
-                    if (leadFrames >= 80) { runCatching { rec.stop() }; return@withContext null }  // 8 s, nothing said
+                    if (calibFrames < 25) { calib[if (rms / 50 * 50 == rms) rms else (rms / 50) * 50] = (calib[(rms / 50) * 50] ?: 0) + 1; calibFrames++ }
+                    if (calibFrames >= 25) {
+                        // 70th percentile of calibration frame energies
+                        var seen = 0
+                        var p70 = 0
+                        val target = (calibFrames * 0.7).toInt().coerceAtLeast(1)
+                        for ((k, v) in calib) { seen += v; p70 = k; if (seen >= target) break }
+                        threshold = (p70 * 3).coerceIn(250, 2000)
+                        DebugLog.log(DebugLog.DICT, "live vad calibrated: p70=$p70 -> threshold=$threshold")
+                    }
+                    if (rms >= threshold) { speechStarted = true; silentFrames = 0 }
+                    else if (leadFrames >= 80) {
+                        DebugLog.log(DebugLog.DICT, "live vad: no speech in 8s (maxRms=$maxRms thr=$threshold)")
+                        runCatching { rec.stop() }
+                        return@withContext null
+                    }
+                } else {
+                    if (rms >= threshold) { silentFrames = 0 }
+                    else {
+                        silentFrames++
+                        if (silentFrames >= 12) break  // 1.2 s of silence sends
+                    }
                 }
             }
             runCatching { rec.stop() }
