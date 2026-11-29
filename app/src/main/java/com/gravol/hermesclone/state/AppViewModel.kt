@@ -246,7 +246,11 @@ data class UiState(
     val liveNote: String? = null,      // errors, no-TTS-engine banner
     val liveLevel: Float = 0f,         // vc87: live mic input level 0..1 (meter + diagnostics)
     val liveRms: Int = 0,              // vc88: raw frame RMS + active VAD threshold, shown on-screen
-    val liveThr: Int = 0,
+    val liveThr: Int = 0,              // vc88: raw frame RMS + active VAD threshold, shown on-screen
+    val liveTuneOpen: Boolean = false, // vc90: Tune panel visibility
+    val liveVadManual: Boolean = false,
+    val liveVadThr: Int = 1200,        // manual threshold
+    val liveVadMult: Float = 3f,       // auto: threshold = p70 * mult
     val renameTarget: Pair<SessionRow, String>? = null, // row to profile
     val toast: String? = null,
     // vc69: composer dictation (record locally -> gateway voice.transcribe)
@@ -1987,6 +1991,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (liveJob != null) return
         liveStop = false
+        // vc90: restore persisted VAD tune settings
+        val sp = appContext.getSharedPreferences("hermex_clone", android.content.Context.MODE_PRIVATE)
+        _state.update {
+            it.copy(
+                liveVadManual = sp.getBoolean("live_vad_manual", false),
+                liveVadThr = sp.getInt("live_vad_thr", 1200),
+                liveVadMult = sp.getFloat("live_vad_mult", 3f),
+            )
+        }
         initLiveTts()
         _state.update { it.copy(liveOpen = true, livePhase = LivePhase.LISTENING,
             liveTranscript = "", liveReply = "", liveNote = null) }
@@ -2133,9 +2146,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // entirely (10a report: "mic doesn't seem to work"). Frame RMS also
             // feeds the on-screen meter + the DICT debug ring, so a dead mic
             // (GrapheneOS mic toggle -> all-zero reads) is visible, not silent.
+            val sp = appContext.getSharedPreferences("hermex_clone", android.content.Context.MODE_PRIVATE)
+            val manual = sp.getBoolean("live_vad_manual", false)
+            val manualThr = sp.getInt("live_vad_thr", 1200)
+            val mult = sp.getFloat("live_vad_mult", 3f)
             val calib = java.util.TreeMap<Int, Int>()  // rms histogram for percentile
             var calibFrames = 0
-            var threshold = 500
+            var threshold = if (manual) manualThr else 500
             var maxRms = 0
             var lastLevelAt = 0L
             var lastLogAt = 0L
@@ -2161,14 +2178,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 out.write(bb.array())
                 if (!speechStarted) {
                     leadFrames++
-                    if (calibFrames < 25) { calib[if (rms / 50 * 50 == rms) rms else (rms / 50) * 50] = (calib[(rms / 50) * 50] ?: 0) + 1; calibFrames++ }
-                    if (calibFrames >= 25) {
+                    if (!manual && calibFrames < 25) { calib[(rms / 50) * 50] = (calib[(rms / 50) * 50] ?: 0) + 1; calibFrames++ }
+                    if (!manual && calibFrames >= 25) {
                         // 70th percentile of calibration frame energies
                         var seen = 0
                         var p70 = 0
                         val target = (calibFrames * 0.7).toInt().coerceAtLeast(1)
                         for ((k, v) in calib) { seen += v; p70 = k; if (seen >= target) break }
-                        threshold = (p70 * 3).coerceIn(250, 8000)
+                        threshold = (p70 * mult).toInt().coerceIn(250, 8000)
                         DebugLog.log(DebugLog.DICT, "live vad calibrated: p70=$p70 -> threshold=$threshold")
                     }
                     if (rms >= threshold) { speechStarted = true; silentFrames = 0 }
@@ -2907,6 +2924,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { it.copy(toast = "Transcription failed") }; autoClearToast()
             }
         }
+    }
+
+    // vc90: Live Mode VAD tuning — persisted; applies from the next capture.
+    fun toggleLiveTune() { _state.update { it.copy(liveTuneOpen = !it.liveTuneOpen) } }
+    fun setLiveVadManual(on: Boolean) {
+        _state.update { it.copy(liveVadManual = on) }
+        appContext.getSharedPreferences("hermex_clone", android.content.Context.MODE_PRIVATE)
+            .edit().putBoolean("live_vad_manual", on).apply()
+    }
+    fun setLiveVadThr(v: Int) {
+        val c = v.coerceIn(200, 10000)
+        _state.update { it.copy(liveVadThr = c) }
+        appContext.getSharedPreferences("hermex_clone", android.content.Context.MODE_PRIVATE)
+            .edit().putInt("live_vad_thr", c).apply()
+    }
+    fun setLiveVadMult(v: Float) {
+        val c = v.coerceIn(1.5f, 6f)
+        _state.update { it.copy(liveVadMult = c) }
+        appContext.getSharedPreferences("hermex_clone", android.content.Context.MODE_PRIVATE)
+            .edit().putFloat("live_vad_mult", c).apply()
     }
 
     /** Tap stop: finish the capture and transcribe it. */

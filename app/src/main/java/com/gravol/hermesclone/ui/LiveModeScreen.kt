@@ -9,6 +9,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -25,7 +29,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -133,12 +136,73 @@ fun LiveModeScreen(st: UiState, vm: AppViewModel, onBack: () -> Unit) {
                                 .background(if (st.liveLevel > 0.03f) HmLiveBlue else Color(0xFFFFB74D)),
                         )
                     }
-                    Text(
-                        "rms ${st.liveRms} · send at ${st.liveThr}",
-                        color = Color.White.copy(alpha = 0.45f),
-                        fontSize = 11.sp,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.padding(top = 8.dp),
-                    )
+                    ) {
+                        Text(
+                            "rms ${st.liveRms} · send at ${st.liveThr}",
+                            color = Color.White.copy(alpha = 0.45f),
+                            fontSize = 11.sp,
+                        )
+                        Text(
+                            if (st.liveTuneOpen) " hide tune" else "  tune",
+                            color = if (st.liveTuneOpen) HmLiveBlue else Color.White.copy(alpha = 0.55f),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { vm.toggleLiveTune() }
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                    // vc90: VAD tuning — Auto (calibrated) or Manual (fixed threshold),
+                    // plus the auto multiplier as noise tolerance. Persisted.
+                    if (st.liveTuneOpen) {
+                        Column(
+                            Modifier.padding(top = 10.dp).width(260.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color.White.copy(alpha = 0.06f))
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalAlignment = Alignment.Start,
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf(false to "Auto", true to "Manual").forEach { (manual, label) ->
+                                    val sel = st.liveVadManual == manual
+                                    Text(
+                                        label,
+                                        color = if (sel) Color(0xFF0E1118) else Color.White.copy(alpha = 0.7f),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (sel) HmLiveBlue else Color.White.copy(alpha = 0.10f))
+                                            .clickable { vm.setLiveVadManual(manual) }
+                                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                                    )
+                                }
+                            }
+                            if (st.liveVadManual) {
+                                Text("Fixed threshold: ${st.liveVadThr}", color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp, modifier = Modifier.padding(top = 10.dp))
+                                Slider(
+                                    value = st.liveVadThr.toFloat(),
+                                    onValueChange = { vm.setLiveVadThr(it.toInt()) },
+                                    valueRange = 200f..10000f,
+                                    colors = SliderDefaults.colors(thumbColor = HmLiveBlue, activeTrackColor = HmLiveBlue),
+                                )
+                                Text("Raise it until road noise sits below the bar; speak and watch it cross.", color = Color.White.copy(alpha = 0.40f), fontSize = 10.sp)
+                            } else {
+                                Text("Noise tolerance: x${"%.1f".format(st.liveVadMult)}", color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp, modifier = Modifier.padding(top = 10.dp))
+                                Slider(
+                                    value = st.liveVadMult,
+                                    onValueChange = { vm.setLiveVadMult(it) },
+                                    valueRange = 1.5f..6f,
+                                    colors = SliderDefaults.colors(thumbColor = HmLiveBlue, activeTrackColor = HmLiveBlue),
+                                )
+                                Text("Higher = ignores louder noise, needs louder speech.", color = Color.White.copy(alpha = 0.40f), fontSize = 10.sp)
+                            }
+                        }
+                    }
                 }
             }
 
