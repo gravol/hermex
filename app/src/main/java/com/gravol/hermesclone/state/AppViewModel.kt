@@ -245,6 +245,8 @@ data class UiState(
     val liveReply: String = "",        // reply being read aloud / shown
     val liveNote: String? = null,      // errors, no-TTS-engine banner
     val liveLevel: Float = 0f,         // vc87: live mic input level 0..1 (meter + diagnostics)
+    val liveRms: Int = 0,              // vc88: raw frame RMS + active VAD threshold, shown on-screen
+    val liveThr: Int = 0,
     val renameTarget: Pair<SessionRow, String>? = null, // row to profile
     val toast: String? = null,
     // vc69: composer dictation (record locally -> gateway voice.transcribe)
@@ -2050,7 +2052,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 .onFailure { err ->
                     _state.update { st -> st.copy(liveNote = "mic unavailable: ${err.message}") }
                 }.getOrNull()
-            _state.update { st -> st.copy(liveLevel = 0f) }
+            _state.update { st -> st.copy(liveLevel = 0f, liveRms = 0, liveThr = 0) }
             if (liveStop) return
             if (wav == null) continue  // no speech / error — keep listening
 
@@ -2148,7 +2150,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (now - lastLevelAt > 250) {
                     lastLevelAt = now
                     val lvl = (rms / 32767f).coerceIn(0f, 1f)
-                    _state.update { st -> st.copy(liveLevel = lvl) }
+                    _state.update { st -> st.copy(liveLevel = lvl, liveRms = rms, liveThr = threshold) }
                 }
                 if (now - lastLogAt > 1000) {
                     lastLogAt = now

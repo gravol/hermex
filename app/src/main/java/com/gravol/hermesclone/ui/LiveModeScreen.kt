@@ -114,18 +114,30 @@ fun LiveModeScreen(st: UiState, vm: AppViewModel, onBack: () -> Unit) {
             Text(caption, color = Color.White.copy(alpha = 0.55f), fontSize = 14.sp,
                 textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
 
-            // vc87: live input meter — a dead mic (GrapheneOS mic toggle,
-            // permission revoked) shows a flat bar instead of silence.
+            // vc87/88: live input meter + raw numbers. Linear scaling hid
+            // normal speech (rms 300-1000 = 2-13 px of 200); sqrt scale makes
+            // speech obvious. The rms/threshold readout settles remote mic
+            // diagnosis without another guessing round.
             if (phase == LivePhase.LISTENING || phase == LivePhase.PAUSED) {
-                Box(
-                    Modifier.padding(top = 18.dp)
-                        .width(200.dp).height(6.dp).clip(RoundedCornerShape(3.dp))
-                        .background(Color.White.copy(alpha = 0.10f)),
-                ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(
-                        Modifier.fillMaxWidth((st.liveLevel * 2.2f).coerceIn(0.01f, 1f))
-                            .height(6.dp).clip(RoundedCornerShape(3.dp))
-                            .background(if (st.liveLevel > 0.03f) HmLiveBlue else Color(0xFFFFB74D)),
+                        Modifier.padding(top = 18.dp)
+                            .width(200.dp).height(6.dp).clip(RoundedCornerShape(3.dp))
+                            .background(Color.White.copy(alpha = 0.10f)),
+                    ) {
+                        Box(
+                            Modifier.fillMaxWidth(
+                                (kotlin.math.sqrt(st.liveLevel) * 1.6f).coerceIn(0.02f, 1f),
+                            )
+                                .height(6.dp).clip(RoundedCornerShape(3.dp))
+                                .background(if (st.liveLevel > 0.03f) HmLiveBlue else Color(0xFFFFB74D)),
+                        )
+                    }
+                    Text(
+                        "rms ${st.liveRms} · send at ${st.liveThr}",
+                        color = Color.White.copy(alpha = 0.45f),
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(top = 8.dp),
                     )
                 }
             }
