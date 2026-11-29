@@ -1,0 +1,3 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <instrumentation android:name="com.gravol.hermesclone.qa.ReplyAuditProbe" android:targetPackage="com.gravol.hermesclone" />
+</manifest>
