@@ -30,10 +30,13 @@ import com.gravol.hermesclone.ui.ArchivedScreen
 import com.gravol.hermesclone.ui.SettingsScreen
 import com.gravol.hermesclone.ui.RoutinesScreen
 import com.gravol.hermesclone.ui.ArtifactsScreen
+import com.gravol.hermesclone.ui.ExecutionScreen
+import com.gravol.hermesclone.ui.LiveModeScreen
+import com.gravol.hermesclone.ui.TerminalScreen
 import com.gravol.hermesclone.ui.MoreSessionsScreen
 
 // ROUTINES above CHAT: opened from the chat menu, it pushes over the chat (official).
-private enum class Screen(val depth: Int) { HOME(0), SETTINGS(1), GATEWAY(1), ARCHIVED(1), MORE_SESSIONS(1), CHAT(2), ROUTINES(3), ARTIFACTS(3) }
+private enum class Screen(val depth: Int) { HOME(0), SETTINGS(1), GATEWAY(1), ARCHIVED(1), MORE_SESSIONS(1), CHAT(2), ROUTINES(3), ARTIFACTS(3), TERMINAL(3), EXECUTION(3), LIVE(4) }
 
 class MainActivity : ComponentActivity() {
 
@@ -61,8 +64,11 @@ class MainActivity : ComponentActivity() {
                     (disconnected && st.error != null)
                 val screen = when {
                     // routines/artifacts open ON TOP of a chat (official chat-menu entry), so test first
+                    st.liveOpen -> Screen.LIVE
                     st.routinesOpen -> Screen.ROUTINES
                     st.artifactsOpen -> Screen.ARTIFACTS
+                    st.terminalOpen -> Screen.TERMINAL
+                    st.executionOpen -> Screen.EXECUTION
                     st.chat.open -> Screen.CHAT
                     st.moreSessions.open -> Screen.MORE_SESSIONS
                     st.archivedOpen -> Screen.ARCHIVED
@@ -107,6 +113,12 @@ class MainActivity : ComponentActivity() {
                             RoutinesScreen(st, vm, onBack = { vm.closeRoutines() })
                         Screen.ARTIFACTS ->
                             ArtifactsScreen(st, vm, onBack = { vm.closeArtifacts() })
+                        Screen.TERMINAL ->
+                            TerminalScreen(st, vm, onBack = { vm.closeTerminal() })
+                        Screen.EXECUTION ->
+                            ExecutionScreen(st, vm, onBack = { vm.closeExecution() })
+                        Screen.LIVE ->
+                            LiveModeScreen(st, vm, onBack = { vm.closeLiveMode() })
                         Screen.SETTINGS ->
                             SettingsScreen(vm, onBack = { showSettings = false }, onOpenGateways = { showSwitcher = true })
                         Screen.GATEWAY ->

@@ -186,6 +186,14 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
     val chat = st.chat
     var chatMore by remember { mutableStateOf(false) }
     var workspaceSheet by remember { mutableStateOf(false) } // vc52 Choose Workspace
+    // vc86: Live Mode needs the mic; dedicated launcher here (the composer's
+    // micPermissionLauncher is a different composable and serves dictation)
+    val liveMicLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) vm.openLiveMode()
+        else Toast.makeText(vm.appContext,
+            "Allow microphone for Live Mode", Toast.LENGTH_SHORT).show()
+    }
     var attachMenu by remember { mutableStateOf(false) } // vc52 attach popup (hoisted:
     // the outside-tap catcher must sit at screen level, the popup itself in the composer)
     val clipboard = LocalClipboardManager.current
@@ -515,10 +523,21 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
                 ) {
                     // vc52 (official vc49 crawl 2026-11-27): the More menu has NO
                     // Session Settings row — the header title opens it (off-v50-chatmore.png).
-                    ChatMoreItem(Icons.Filled.Insights, "Live Mode") { vm.toggleLiveMode() }
+                    // vc86: all three rows are now real (Live Mode voice loop,
+                    // Terminal connect sheet, Execution activity sheet).
+                    ChatMoreItem(Icons.Filled.Insights, "Live Mode") {
+                        chatMore = false
+                        if (ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                            == android.content.pm.PackageManager.PERMISSION_GRANTED
+                        ) vm.openLiveMode() else liveMicLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+                    }
                     HorizontalDivider(color = HmBorder.copy(alpha = 0.5f), modifier = Modifier.padding(vertical = 4.dp))
-                    ChatMoreItem(Icons.Filled.Terminal, "Terminal") { }
-                    ChatMoreItem(Icons.Filled.Code, "Execution") { }
+                    ChatMoreItem(Icons.Filled.Terminal, "Terminal") {
+                        chatMore = false; vm.openTerminal()
+                    }
+                    ChatMoreItem(Icons.Filled.Code, "Execution") {
+                        chatMore = false; vm.openExecution()
+                    }
                     HorizontalDivider(color = HmBorder.copy(alpha = 0.5f), modifier = Modifier.padding(vertical = 4.dp))
                     ChatMoreItem(Icons.Filled.History, "Routines") {
                         chatMore = false; vm.openRoutines()

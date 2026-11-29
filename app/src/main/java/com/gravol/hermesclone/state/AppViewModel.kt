@@ -10,6 +10,11 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.gravol.hermesclone.model.ChatMsg
+import com.gravol.hermesclone.model.ExecGoal
+import com.gravol.hermesclone.model.ExecProcess
+import com.gravol.hermesclone.model.ExecSubagent
+import com.gravol.hermesclone.model.ExecTask
+import com.gravol.hermesclone.model.ExecutionSnapshot
 import com.gravol.hermesclone.model.ClarifyQ
 import com.gravol.hermesclone.model.ModelProviderRow
 import com.gravol.hermesclone.model.ModelSheetState
@@ -23,11 +28,17 @@ import com.gravol.hermesclone.model.SessionRow
 import com.gravol.hermesclone.net.GatewayClient
 import com.gravol.hermesclone.net.WsClient
 import com.gravol.hermesclone.util.DebugLog
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import java.io.File
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -38,6 +49,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.JsonPrimitive
@@ -55,6 +67,9 @@ import java.util.concurrent.TimeUnit
 
 enum class ConnPhase { DISCONNECTED, CONNECTING, LIVE, RECONNECTING }
 enum class DictationPhase { IDLE, RECORDING, TRANSCRIBING }
+
+/** vc86 Live Mode loop phases (official: "Say something — a pause sends it"). */
+enum class LivePhase { LISTENING, TRANSCRIBING, WAITING_REPLY, SPEAKING, PAUSED }
 
 data class ProfileGroup(
     val profile: String,
@@ -142,7 +157,6 @@ data class ChatState(
     val error: String? = null,
     /** the roster row this chat was opened from (archive/delete menu actions) */
     val row: SessionRow? = null,
-    val liveMode: Boolean = true,
     /** session.resume info.cwd — shown as "Workspace" in the official Session Settings sheet */
     val currentCwd: String? = null,
     val settingsSheet: Boolean = false,
@@ -216,6 +230,20 @@ data class UiState(
     val artifacts: List<com.gravol.hermesclone.util.Artifact> = emptyList(),
     val artifactThumbs: Map<String, android.graphics.Bitmap> = emptyMap(),
     val artifactsNote: String? = null, // honest banner (All Files not ported yet)
+    // vc86: Terminal sheet (SSH/Mosh connect info — official parity)
+    val terminalOpen: Boolean = false,
+    val terminalNote: String? = null,
+    // vc86: Execution sheet — goal/tasks/subagents/processes for the open chat
+    val executionOpen: Boolean = false,
+    val executionLoading: Boolean = false,
+    val execution: ExecutionSnapshot = ExecutionSnapshot(),
+    val executionNote: String? = null,
+    // vc86: Live Mode — voice loop (record -> voice.transcribe -> send -> TTS reply)
+    val liveOpen: Boolean = false,
+    val livePhase: LivePhase = LivePhase.LISTENING,
+    val liveTranscript: String = "",   // last thing the user said
+    val liveReply: String = "",        // reply being read aloud / shown
+    val liveNote: String? = null,      // errors, no-TTS-engine banner
     val renameTarget: Pair<SessionRow, String>? = null, // row to profile
     val toast: String? = null,
     // vc69: composer dictation (record locally -> gateway voice.transcribe)
@@ -1815,7 +1843,320 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun toggleLiveMode() = _state.update { it.copy(chat = it.chat.copy(liveMode = !it.chat.liveMode)) }
+    // ---- vc86: Terminal sheet ------------------------------------------------
+    // Official "Connect a Terminal" (VERIFIED on-device 2026-11-29): SSH/Mosh into
+    // the session's working folder — host from the active gateway, path from
+    // session.resume info.cwd (chat.currentCwd). Pure client-side info card; the
+    // terminal itself is the user's SSH/Mosh client. "+ Add" saves extra host rows
+    // on-device (official stores its own list; ours is local prefs).
+
+    fun openTerminal() = _state.update { it.copy(terminalOpen = true) }
+    fun closeTerminal() = _state.update { it.copy(terminalOpen = false, terminalNote = null) }
+    fun terminalNote(text: String) = _state.update { it.copy(terminalNote = text) }
+
+    /** host[:port] from the gateway base URL (scheme stripped; port dropped for ssh/mosh). */
+    fun terminalHost(): String {
+        val base = _state.value.activeGateway?.baseUrl.orEmpty()
+        return base.substringAfter("://").substringBefore("/").substringBefore(":")
+    }
+    fun terminalUser(): String = _state.value.activeGateway?.username ?: "jeff"
+    fun terminalCwd(): String = _state.value.chat.currentCwd ?: "~"
+
+    // ---- vc86: Execution sheet -----------------------------------------------
+    // Three live-session RPCs + the client-side todo cache (todo.updated is push-only).
+    // Official shows "No Execution Activity" when all four sections are empty.
+
+    fun openExecution() {
+        _state.update { it.copy(executionOpen = true) }
+        loadExecution()
+    }
+    fun closeExecution() = _state.update {
+        it.copy(executionOpen = false, executionNote = null)
+    }
+
+    private fun JsonElement.asArrayOrEmpty(): List<JsonElement> =
+        (this as? JsonArray)?.toList() ?: emptyList()
+
+    /** todo.updated full snapshots, keyed by session id (no read RPC exists). */
+    private val todoCache = java.util.concurrent.ConcurrentHashMap<String, List<ExecTask>>()
+
+    private fun parseTodos(payload: JsonElement?): List<ExecTask> =
+        (payload as? JsonObject)?.get("todos")?.asArrayOrEmpty()?.mapNotNull { t ->
+            val o = t as? JsonObject ?: return@mapNotNull null
+            val c = (o["content"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+            ExecTask(c, (o["status"] as? JsonPrimitive)?.contentOrNull ?: "pending")
+        } ?: emptyList()
+
+    fun onTodoEvent(sessionId: String?, payload: JsonElement?) {
+        val sid = sessionId ?: return
+        val todos = parseTodos(payload)
+        todoCache[sid] = todos
+        if (_state.value.executionOpen && sid == (_state.value.chat.shortId ?: _state.value.chat.longId)) {
+            _state.update { it.copy(execution = it.execution.copy(tasks = todos)) }
+        }
+    }
+
+    fun loadExecution() {
+        val w = ws ?: run {
+            _state.update { it.copy(executionNote = "not connected", executionLoading = false) }
+            return
+        }
+        val sid = _state.value.chat.shortId ?: _state.value.chat.longId ?: return
+        _state.update { it.copy(executionLoading = true, executionNote = null) }
+        viewModelScope.launch {
+            var snapshot = ExecutionSnapshot(tasks = todoCache[sid] ?: emptyList())
+            var note: String? = null
+
+            runCatching { w.rpc("session.control.read", buildJsonObject { put("session_id", sid) }) }
+                .onSuccess { res ->
+                    val g = (res as? JsonObject)?.get("goal") as? JsonObject
+                    if (g != null) {
+                        snapshot = snapshot.copy(goal = ExecGoal(
+                            title = (g["title"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
+                            status = (g["status"] as? JsonPrimitive)?.contentOrNull ?: "active",
+                            turnsUsed = (g["turns_used"] as? JsonPrimitive)?.intOrNull ?: 0,
+                            maxTurns = (g["max_turns"] as? JsonPrimitive)?.intOrNull,
+                            subgoals = g["subgoals"]?.asArrayOrEmpty()?.mapNotNull {
+                                (it as? JsonPrimitive)?.contentOrNull
+                            } ?: emptyList(),
+                        ))
+                    }
+                }.onFailure { note = "goal unavailable: ${it.message}" }
+
+            runCatching { w.rpc("subagent.list", buildJsonObject { put("session_id", sid) }) }
+                .onSuccess { res ->
+                    snapshot = snapshot.copy(subagents =
+                        (res as? JsonObject)?.get("subagents")?.asArrayOrEmpty()?.mapNotNull { o ->
+                            val j = o as? JsonObject ?: return@mapNotNull null
+                            ExecSubagent(
+                                id = (j["subagent_id"] as? JsonPrimitive)?.contentOrNull ?: "?",
+                                goal = (j["goal"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
+                                status = (j["status"] as? JsonPrimitive)?.contentOrNull ?: "?",
+                                model = (j["model"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
+                                toolCount = (j["tool_count"] as? JsonPrimitive)?.intOrNull ?: 0,
+                                lastTool = (j["last_tool"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
+                                startedAt = (j["started_at"] as? JsonPrimitive)?.doubleOrNull,
+                            )
+                        } ?: emptyList()
+                    )
+                }.onFailure { note = note ?: "subagents unavailable: ${it.message}" }
+
+            runCatching { w.rpc("process.list", buildJsonObject { put("session_id", sid) }) }
+                .onSuccess { res ->
+                    snapshot = snapshot.copy(processes =
+                        (res as? JsonObject)?.get("processes")?.asArrayOrEmpty()?.mapNotNull { o ->
+                            val j = o as? JsonObject ?: return@mapNotNull null
+                            ExecProcess(
+                                id = (j["session_id"] as? JsonPrimitive)?.contentOrNull ?: "?",
+                                command = (j["command"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
+                                status = (j["status"] as? JsonPrimitive)?.contentOrNull ?: "?",
+                                uptimeSeconds = (j["uptime_seconds"] as? JsonPrimitive)?.doubleOrNull ?: 0.0,
+                                outputTail = (j["output_tail"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
+                            )
+                        } ?: emptyList()
+                    )
+                }.onFailure { note = note ?: "processes unavailable: ${it.message}" }
+
+            // todo cache wins over any stale sheet state
+            snapshot = snapshot.copy(tasks = todoCache[sid] ?: snapshot.tasks)
+            _state.update { it.copy(execution = snapshot, executionLoading = false, executionNote = note) }
+        }
+    }
+
+    // ---- vc86: Live Mode -------------------------------------------------------
+    // Official (VERIFIED on-device 2026-11-29): full-screen voice conversation —
+    // "Your turn" / "Say something — a pause sends it". This loop: record with
+    // client-side VAD (silence sends), voice.transcribe, sendPrompt, wait for the
+    // turn to settle, read the reply aloud with local TTS, listen again. Barge-in:
+    // arming the mic always cuts TTS (mirrors the gateway voice.record behavior).
+    // SpeechRecognizer is dead on GrapheneOS so STT stays gateway-side; TTS goes
+    // through the system TextToSpeech API (GrapheneOS Speech Services / piper).
+
+    @Volatile private var liveStop = false
+    private var liveJob: Job? = null
+    private var liveTts: TextToSpeech? = null
+    @Volatile private var liveTtsReady = false
+    @Volatile private var liveTtsFailed = false
+
+    fun openLiveMode() {
+        if (_state.value.chat.shortId == null && _state.value.chat.longId == null) {
+            _state.update { it.copy(toast = "open a chat first") }; autoClearToast(); return
+        }
+        if (liveJob != null) return
+        liveStop = false
+        initLiveTts()
+        _state.update { it.copy(liveOpen = true, livePhase = LivePhase.LISTENING,
+            liveTranscript = "", liveReply = "", liveNote = null) }
+        liveJob = viewModelScope.launch { liveLoop() }
+    }
+
+    fun closeLiveMode() {
+        liveStop = true
+        liveJob?.cancel(); liveJob = null
+        runCatching { liveTts?.stop() }
+        runCatching { liveTts?.shutdown() }
+        liveTts = null; liveTtsReady = false; liveTtsFailed = false
+        _state.update { it.copy(liveOpen = false, livePhase = LivePhase.LISTENING) }
+    }
+
+    /** Mic button: PAUSED <-> resume the loop. */
+    fun livePauseToggle() {
+        val ph = _state.value.livePhase
+        if (ph == LivePhase.PAUSED) {
+            _state.update { it.copy(livePhase = LivePhase.LISTENING) }
+        } else {
+            runCatching { liveTts?.stop() }
+            _state.update { it.copy(livePhase = LivePhase.PAUSED) }
+        }
+    }
+
+    private fun initLiveTts() {
+        if (liveTts != null) return
+        liveTts = TextToSpeech(appContext) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                liveTts?.setLanguage(java.util.Locale.US)
+                liveTts!!.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) {}
+                    override fun onDone(utteranceId: String?) {
+                        if (utteranceId == "live-reply") liveTtsDone = true
+                    }
+                    @Suppress("DEPRECATION")
+                    override fun onError(utteranceId: String?) {
+                        if (utteranceId == "live-reply") liveTtsDone = true
+                    }
+                })
+                liveTtsReady = true
+            } else {
+                liveTtsFailed = true
+                _state.update { it.copy(liveNote = "no TTS engine — replies shown as text") }
+            }
+        }
+    }
+
+    @Volatile private var liveTtsDone = false
+
+    private suspend fun liveLoop() {
+        while (!liveStop) {
+            // wait out a PAUSED phase (mic button)
+            while (_state.value.livePhase == LivePhase.PAUSED && !liveStop) delay(300)
+            if (liveStop) return
+            _state.update { it.copy(livePhase = LivePhase.LISTENING, liveNote = null) }
+
+            // barge-in: any new capture cuts speech output
+            runCatching { liveTts?.stop() }
+
+            val wav = runCatching { recordWavPcm16Vad() }
+                .onFailure { err ->
+                    _state.update { st -> st.copy(liveNote = "mic unavailable: ${err.message}") }
+                }.getOrNull()
+            if (liveStop) return
+            if (wav == null) continue  // no speech / error — keep listening
+
+            _state.update { it.copy(livePhase = LivePhase.TRANSCRIBING) }
+            val w = ws
+            if (w == null) { delay(2000); continue }
+            val transcript = runCatching {
+                val res = w.rpc("voice.transcribe", buildJsonObject {
+                    put("audio_base64", android.util.Base64.encodeToString(wav, android.util.Base64.NO_WRAP))
+                    put("format", "wav")
+                }, timeoutMs = 60_000)
+                (res as? JsonObject)?.get("transcript")?.jsonPrimitive?.contentOrNull.orEmpty()
+            }.getOrElse { "" }
+            if (liveStop) return
+            if (transcript.isBlank()) {
+                _state.update { it.copy(liveNote = "Didn't catch that — try again") }
+                continue
+            }
+            _state.update { it.copy(liveTranscript = transcript) }
+
+            // send + wait for the turn to settle
+            sendPrompt(transcript)
+            _state.update { it.copy(livePhase = LivePhase.WAITING_REPLY) }
+            val settled = withTimeoutOrNull(300_000L) {
+                // let the turn arm, then wait for it to finish
+                delay(1500)
+                while (!liveStop &&
+                    (_state.value.chat.running || _state.value.chat.streaming != null)) {
+                    delay(400)
+                }
+                true
+            } ?: false
+            if (liveStop) return
+            val reply = _state.value.chat.messages.lastOrNull { it.role == "assistant" }
+                ?.content.orEmpty()
+            _state.update { it.copy(liveReply = reply) }
+
+            if (settled && reply.isNotBlank() && liveTtsReady) {
+                _state.update { it.copy(livePhase = LivePhase.SPEAKING) }
+                liveTtsDone = false
+                val spoken = reply.take(1500)
+                runCatching {
+                    @Suppress("DEPRECATION")
+                    liveTts?.speak(spoken, TextToSpeech.QUEUE_FLUSH, null, "live-reply")
+                }
+                // cap the wait at 90 s; barge-in (stop()) also ends the utterance
+                withTimeoutOrNull(90_000L) {
+                    while (!liveTtsDone && !liveStop && _state.value.liveOpen) delay(300)
+                }
+            }
+        }
+    }
+
+    /** recordWavPcm16 + client-side VAD: silence after speech sends; 8 s of
+     *  leading silence returns null (nothing said). Threshold is RMS on 16-bit
+     *  frames — 500 ≈ normal speech at conversational distance, tuned on device. */
+    private suspend fun recordWavPcm16Vad(): ByteArray? = withContext(Dispatchers.IO) {
+        val rate = 16000
+        val minBuf = AudioRecord.getMinBufferSize(
+            rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        require(minBuf > 0) { "no audio input" }
+        if (appContext.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            throw SecurityException("Microphone permission is required")
+        val rec = AudioRecord(MediaRecorder.AudioSource.MIC, rate, AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT, minBuf * 4)
+        try {
+            check(rec.state != 0) { "mic init failed" }
+            val out = java.io.ByteArrayOutputStream()
+            val frame = ShortArray(1600)  // 100 ms @ 16 kHz
+            rec.startRecording()
+            var speechStarted = false
+            var silentFrames = 0
+            var leadFrames = 0
+            val start = System.currentTimeMillis()
+            while (!liveStop && System.currentTimeMillis() - start < 60_000L) {
+                val n = rec.read(frame, 0, frame.size)
+                if (n <= 0) { if (n < 0) break; continue }
+                var sum = 0L
+                for (i in 0 until n) { val v = frame[i].toInt(); sum += v.toLong() * v }
+                val rms = kotlin.math.sqrt(sum.toDouble() / n).toInt()
+                val bb = java.nio.ByteBuffer.allocate(n * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                for (i in 0 until n) bb.putShort(frame[i])
+                out.write(bb.array())
+                if (rms >= 500) {
+                    speechStarted = true
+                    silentFrames = 0
+                } else if (speechStarted) {
+                    silentFrames++
+                    if (silentFrames >= 12) break  // 1.2 s of silence sends
+                } else {
+                    leadFrames++
+                    if (leadFrames >= 80) { runCatching { rec.stop() }; return@withContext null }  // 8 s, nothing said
+                }
+            }
+            runCatching { rec.stop() }
+            val pcm = out.toByteArray()
+            if (!speechStarted || pcm.size <= 44) return@withContext null
+            val h = java.nio.ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            h.put("RIFF".toByteArray()); h.putInt(pcm.size + 36)
+            h.put("WAVE".toByteArray()); h.put("fmt ".toByteArray())
+            h.putInt(16); h.putShort(1); h.putShort(1)
+            h.putInt(rate); h.putInt(rate * 2)
+            h.putShort(2); h.putShort(16)
+            h.put("data".toByteArray()); h.putInt(pcm.size)
+            h.array() + pcm
+        } finally { rec.release() }
+    }
+
     fun openDeleteDialog() = _state.update { it.copy(deleteDialog = true) }
     fun closeDeleteDialog() = _state.update { it.copy(deleteDialog = false) }
     fun openRoutines() {
@@ -3035,6 +3376,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (!mine) return
         val pl = payload as? JsonObject
         when (type) {
+            "todo.updated" ->
+                // vc86: full task-list snapshot -> cache for the Execution sheet
+                onTodoEvent(chat.shortId ?: chat.longId, payload)
             "message.start" -> _state.update { st ->
                 val turn = (pl?.get("turn_id") as? JsonPrimitive)?.contentOrNull ?: "${System.nanoTime()}"
                 st.copy(chat = st.chat.copy(
