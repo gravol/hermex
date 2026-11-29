@@ -158,8 +158,15 @@ data class ChatState(
     val reactionTargetKey: String? = null,
     /** bumped each time the reconnect resync replaces the message list — ChatScreen
      *  uses it to fully reset the LazyColumn (a replace under a pending scrollToItem wedges
-     *  the scroll state mid-list: VERIFIED 2026-11-27) */
+     *  the scroll state mid-list: VERIFIED 2026-11-27).
+     *  vc84: only bumped while the reader is AT the bottom (atBottom). Scrolled-up readers
+     *  get the same silent list replace WITHOUT the state recreation — recreating reset the
+     *  viewport to index 0 and dumped readers thousands of px up the thread right after
+     *  every turn settled (VERIFIED 2026-11-29: JUMP idx2->1, -5225px, no drag). */
     val resyncTick: Int = 0,
+    /** vc84: reader's follow-the-stream intent, hoisted from ChatScreen's tracker so the
+     *  ViewModel can decide whether a list replace needs the resyncTick state reset. */
+    val atBottom: Boolean = true,
     /** "Regenerate this reply?" confirm */
     val regenerateDialog: Boolean = false,
     /** session.context_breakdown (VERIFIED live 2026-11-26), fetched when Session Settings opens */
@@ -1236,7 +1243,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     c.messages(reSync.longId)
                         .onSuccess { msgs ->
                             android.util.Log.d("HMWATCH", "resync: fetch1 ok n=${msgs.size} last=${msgs.lastOrNull()?.content?.take(30)}")
-                            _state.update { st -> st.copy(chat = st.chat.copy(messages = withSlashOverlay(msgs, reSync.longId), resyncTick = st.chat.resyncTick + 1)) }
+                            _state.update { st -> st.copy(chat = st.chat.copy(messages = withSlashOverlay(msgs, reSync.longId), resyncTick = if (st.chat.atBottom) st.chat.resyncTick + 1 else st.chat.resyncTick)) }
                         }
                         .onFailure { e ->
                             android.util.Log.d("HMWATCH", "resync: fetch1 FAIL ${e.message}")
@@ -1249,7 +1256,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             c.messages(reSync.longId)
                                 .onSuccess { msgs ->
                                     android.util.Log.d("HMWATCH", "resync: fetch2 ok n=${msgs.size} last=${msgs.lastOrNull()?.content?.take(30)}")
-                                    _state.update { st -> st.copy(chat = st.chat.copy(messages = withSlashOverlay(msgs, reSync.longId), resyncTick = st.chat.resyncTick + 1)) }
+                                    _state.update { st -> st.copy(chat = st.chat.copy(messages = withSlashOverlay(msgs, reSync.longId), resyncTick = if (st.chat.atBottom) st.chat.resyncTick + 1 else st.chat.resyncTick)) }
                                 }
                                 .onFailure { e ->
                                     android.util.Log.d("HMWATCH", "resync: fetch2 FAIL ${e.message}")
@@ -1272,6 +1279,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             _state.update { st -> st.copy(chat = st.chat.copy(
                                 shortId = short ?: st.chat.shortId,
                                 running = isRunning,
+                                // vc84: a successful resync-resume supersedes any earlier
+                                // "resume: websocket not open" banner — the stale error used
+                                // to sit at the top of the chat forever (Jeff 2026-11-29).
+                                error = null,
                                 streaming = if (isRunning) st.chat.streaming else null,
                                 spinner = if (isRunning) st.chat.spinner else "",
                                 workingSinceMs = if (isRunning)
@@ -1343,12 +1354,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             "sessions.changed" -> {
                 // payload shape not in CONTRACT.md (NOTES): treat as "tree dirty" → silent refresh
+                // vc84: debounced — every event used to fan out an immediate full-page reload
+                // per loaded profile (full-roster dump every few seconds while idle).
                 viewModelScope.launch {
                     val sel = _state.value.selectedProfile
                     val targets = if (sel != null) listOf(sel) else profilesSnapshot()
                     targets.forEach { p ->
                         val pages = _state.value.groups[p]?.loadedPages ?: 0
-                        if (pages > 0) reloadLoaded(p)
+                        if (pages > 0) scheduleProfileReload(p)
                     }
                 }
             }
@@ -1370,7 +1383,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             "message.complete" -> if (sessionId != null) {
                 _state.update { it.copy(working = it.working - sessionId - (liveIdMap[sessionId] ?: "")) }
                 val p = profileOfSession(sessionId)
-                if (p != null) viewModelScope.launch { loadPage(p, 0, replace = true) }
+                if (p != null) scheduleProfileReload(p) // vc84: debounced like sessions.changed
             }
             "session.reclaimed" -> if (sessionId != null) {
                 _state.update { st ->
@@ -2057,6 +2070,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val c = client ?: return
         viewModelScope.launch {
             c.messages(row.id).onSuccess { msgs ->
+                lastChatFetchMs = System.currentTimeMillis() // vc84
                 _state.update { st -> st.copy(chat = st.chat.copy(
                     messages = withSlashOverlay(msgs, row.id), loading = false)) }
             }.onFailure { e ->
@@ -2120,6 +2134,56 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun closeChat() = _state.update { it.copy(chat = ChatState()) }
+
+    /** vc84: ChatScreen's scroll tracker reports follow-intent transitions here (only on
+     *  change — this is a per-layout-pass hot path, never call it unconditionally). */
+    fun setChatAtBottom(atBottom: Boolean) {
+        if (_state.value.chat.atBottom == atBottom) return
+        _state.update { st -> st.copy(chat = st.chat.copy(atBottom = atBottom)) }
+    }
+
+    /** vc84: timestamp of the last chat-history fetch, so a foreground resume that lands
+     *  right after openChat's fetch (or a manual pull-to-refresh) doesn't double-fetch. */
+    private var lastChatFetchMs = 0L
+
+    /** vc84: returning to the app (or to a still-open chat) used to leave the transcript
+     *  stale until a manual pull-to-refresh — if the socket died or the app was
+     *  backgrounded, message.complete never arrived and nothing refetched (Jeff 2026-11-29).
+     *  Refetch silently; replace WITHOUT resyncTick bump unless the reader is at the bottom
+     *  (streaming rows keep their own follow path; a bump mid-read is the jump bug). */
+    fun refreshChatOnResume() {
+        val chat = _state.value.chat
+        if (!chat.open || chat.loading || chat.messages.isEmpty() || chat.longId.isBlank()) return
+        if (System.currentTimeMillis() - lastChatFetchMs < 5_000) return
+        val c = client ?: return
+        val longId = chat.longId
+        viewModelScope.launch {
+            c.messages(longId).onSuccess { msgs ->
+                if (_state.value.chat.longId != longId) return@onSuccess
+                lastChatFetchMs = System.currentTimeMillis()
+                _state.update { st -> st.copy(chat = st.chat.copy(
+                    messages = withSlashOverlay(msgs, longId),
+                    error = null,
+                    resyncTick = if (st.chat.atBottom) st.chat.resyncTick + 1 else st.chat.resyncTick,
+                )) }
+            }.onFailure { /* keep the transcript we have; next resume retries */ }
+        }
+    }
+
+    /** vc84: coalesce the sessions.changed / message.complete reload fan-out. Every event
+     *  used to fire an immediate full-page reload per loaded profile — a busy gateway
+     *  (any session anywhere, including other clients') produced a full-roster dump every
+     *  few seconds while idle (VERIFIED 2026-11-29). Pull-to-refresh stays immediate. */
+    private val profileReloadJobs = HashMap<String, Job>()
+    private fun scheduleProfileReload(profile: String, delayMs: Long = 1_200) {
+        profileReloadJobs.remove(profile)?.cancel()
+        profileReloadJobs[profile] = viewModelScope.launch {
+            delay(delayMs)
+            profileReloadJobs.remove(profile)
+            loadPage(profile, 0, replace = true)
+        }
+    }
+
 
     // ---- vc57 slash commands (official parity, VERIFIED 2026-11-28 on official 1.0.0-54) ----
     // Slash text NEVER reaches prompt.submit: the official app intercepts it locally and
@@ -2303,7 +2367,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             ctx.packageManager.getPackageInfo(ctx.packageName, 0)
         }.getOrNull()
         appendLine("Hermex4 debug report — ${java.util.Date()}")
-        appendLine("app ${pkg?.versionName ?: "?"} (${pkg?.longVersionCode ?: 0}) · " +
+        appendLine("app ${pkg?.versionName ?: "?"} (${pkg?.let { androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(it) } ?: 0}) · " +
             "android ${android.os.Build.VERSION.SDK_INT} · ${android.os.Build.MODEL}")
         appendLine()
         for (key in sections.sorted()) {
@@ -2446,7 +2510,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     ?.get("transcript")?.jsonPrimitive?.contentOrNull.orEmpty()
                 com.gravol.hermesclone.util.DebugLog.log(
                     com.gravol.hermesclone.util.DebugLog.DICT,
-                    "transcribe ok: ${transcript.length} chars ${res}")
+                    "transcribe ok: ${transcript.length} chars")
                 if (transcript.isNotBlank()) {
                     _state.update { it.copy(pendingDictation = transcript) }
                 } else {
@@ -2475,6 +2539,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val minBuf = AudioRecord.getMinBufferSize(
             rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         require(minBuf > 0) { "no audio input" }
+        if (appContext.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            throw SecurityException("Microphone permission is required")
         val rec = AudioRecord(MediaRecorder.AudioSource.MIC, rate, AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT, minBuf * 4)
         try {
@@ -3068,7 +3134,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             _state.update { st -> st.copy(chat = st.chat.copy(
                                 // vc83: keep the ephemeral overlay rows (slash + memory notes)
                                 // across the post-settle refetch, like the resync path does
-                                messages = withSlashOverlay(msgs, settledLong), resyncTick = st.chat.resyncTick + 1,
+                                messages = withSlashOverlay(msgs, settledLong), resyncTick = if (st.chat.atBottom) st.chat.resyncTick + 1 else st.chat.resyncTick,
                             )) }
                         }
                     }

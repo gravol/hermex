@@ -192,12 +192,17 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
     BackHandler { vm.closeChat(); onBack() }
     BackHandler(enabled = workspaceSheet) { workspaceSheet = false } // vc52
 
-    // A reconnect resync REPLACES the list (often same size — the window slides). Replacing
-    // under a pending scrollToItem leaves the shared LazyListState wedged mid-list and
-    // unscrollable (VERIFIED 2026-11-27) — so on resyncTick we build a brand-new state and
-    // the unconditional initial bottom-scroll below re-arms and lands us at the newest turn.
-    // (Always the same remember branch — a conditional remember would crash on recompose.)
-        val listState = remember(chat.resyncTick) { androidx.compose.foundation.lazy.LazyListState() }
+    // vc85: state is keyed on the DURABLE chat.longId, NOT resyncTick. The 2026-11-27
+    // state-recreation fix for the wedged-list bug traded a freeze for a visible teleport:
+    // every resync (2× per turn settle + every resume) rebuilt the LazyListState, which
+    // rendered 1-2 frames at index 0 (thread top, ~45k px away) before the pin effect
+    // snapped back — "text moves so fast to a previous message" (Jeff 2026-11-29, VERIFIED
+    // in his debug log: KBPIN idx 15→1 dist 45615→54 at 11:08:07.120/.235, twice per
+    // settle). The original 11-27 wedge was an out-of-range scrollToItem, already fixed by
+    // vc53's rendered-count targeting; and items carry stable keys, so Compose holds the
+    // viewport across list replacements natively. Keyed on longId (not shortId — resume
+    // mints a new shortId every time) so resume no longer dumps the reader either.
+    val listState = remember(chat.longId) { androidx.compose.foundation.lazy.LazyListState() }
     var composerBarH by remember { mutableIntStateOf(0) }
     val streamLen = (chat.streaming?.content?.length ?: 0) + (chat.streaming?.reasoning?.length ?: 0)
     // vc53 FIX (VERIFIED via burst capture 2026-11-27): the LazyColumn renders a FILTERED
@@ -294,7 +299,21 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
     // isScrollInProgress, because a viewport shrink re-anchors the LazyList to its TOP item
     // and post-shrink distance math otherwise misreads an at-bottom view as scrolled away.
     var wasAtBottom by remember { mutableStateOf(true) }
+    var lastReportedAtBottom by remember { mutableStateOf(true) } // vc84
     var lastVpH by remember { mutableIntStateOf(0) }
+    // vc84: returning to the app with a chat open used to show a stale transcript until a
+    // manual pull-to-refresh (missed message.complete + no refetch on resume — Jeff 2026-11-29).
+    // LifecycleEventObserver over repeatOnLifecycle: the latter failed to resolve against
+    // this toolchain's KMP lifecycle artifacts (3 build cycles), and a new observer is
+    // state-synced to ON_RESUME on add — the vm's 5s window dedupes the first-composition hit.
+    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) vm.refreshChatOnResume()
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
     LaunchedEffect(listState) {
         snapshotFlow {
             val info = listState.layoutInfo
@@ -338,6 +357,13 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
                 // resizes and growth; re-pin effects do the actual pinning.
                 t.scrolling -> nearEnd && (bottomEdgeVisible || endDistance <= 0)
                 else -> wasAtBottom
+            }
+            // vc84: report the verdict to the ViewModel on TRANSITIONS ONLY — the vm gates
+            // resyncTick state-reset on atBottom so a scrolled-up reader is never dumped to
+            // the top of the thread when a resync replaces the list.
+            if (wasAtBottom != lastReportedAtBottom) {
+                lastReportedAtBottom = wasAtBottom
+                vm.setChatAtBottom(wasAtBottom)
             }
             android.util.Log.d("KBPIN", "track scr=${t.scrolling} idx=$idx off=$off size=$size ti=$ti vpH=$vpH dist=$endDistance atB=$wasAtBottom")
             lastVpH = vpH

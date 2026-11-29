@@ -19,6 +19,20 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 
+/** A broken envelope is not a gateway rejection: never infer a submit is retry-safe. */
+internal fun decodeRpcReply(frame: JsonObject): JsonElement {
+    fun invalid(): Nothing = throw java.net.ProtocolException("Malformed gateway RPC response")
+    if (("result" in frame) == ("error" in frame)) invalid()
+    frame["result"]?.let { return it } // JsonNull is a legitimate result.
+    val error = frame["error"] as? JsonObject ?: invalid()
+    val code = (error["code"] as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull ?: invalid()
+    val message = (error["message"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: invalid()
+    throw WsClient.RpcException(code, message)
+}
+
+internal fun rpcParamSummary(params: JsonObject): String =
+    params.entries.joinToString(",") { (key, value) -> "$key(${value.toString().length} chars)" }
+
 /**
  * JSON-RPC over the gateway WebSocket, per CONTRACT.md:
  *  - connect: GET /api/ws?ticket=<ticket>, subprotocols "hermes-gateway-v1, hermes-gateway-ticket.<sig>"
@@ -82,7 +96,7 @@ class WsClient(
      * JSON-RPC response arrives; read+cleared by the heartbeat loop Lco6;->B @00a9-00b7
      * (true → miss counter resets to 0 and no frame is sent this tick).
      */
-    @Volatile private var heartbeatAcked = false
+    private val heartbeatAcked = java.util.concurrent.atomic.AtomicBoolean(false)
 
     /** Set the negotiated ping method from the gateway.ready payload flag (Lco6;->y).
      *  VERIFIED: the official gateway.ready handler reads only session_authority and
@@ -93,11 +107,7 @@ class WsClient(
     }
 
     /** Consume the ack flag (official B @00a9: `if (F) { F=false; misses=0; no send }`). */
-    fun takeHeartbeatAck(): Boolean {
-        val was = heartbeatAcked
-        heartbeatAcked = false
-        return was
-    }
+    fun takeHeartbeatAck(): Boolean = heartbeatAcked.getAndSet(false)
 
     /** Fire one heartbeat frame; returns false if the socket is gone. */
     fun sendHeartbeat(): Boolean {
@@ -108,7 +118,6 @@ class WsClient(
             put("method", pingMethod)
             put("params", buildJsonObject { })
         }
-        heartbeatAcked = false
         return w.send(frame.toString())
     }
 
@@ -211,7 +220,7 @@ class WsClient(
         // passwords, base64 audio). Delta events are counted, not logged individually.
         com.gravol.hermesclone.util.DebugLog.log(
             com.gravol.hermesclone.util.DebugLog.RPC,
-            "→ #$id $method (${paramsSummary(params)})",
+            "→ #$id $method (${rpcParamSummary(params)})",
         )
         val t0 = System.currentTimeMillis()
         val frame = buildJsonObject {
@@ -249,13 +258,6 @@ class WsClient(
             pending.remove(id)
         }
     }
-
-    /** Param keys + value sizes only — safe to export/share. */
-    private fun paramsSummary(params: JsonObject): String =
-        params.entries.joinToString(",") { (k, v) ->
-            val s = v.toString()
-            if (k.contains("base64", true) || s.length > 24) "$k(${s.length}B)" else "$k=$s"
-        }
 
     /** Send a C2S request frame without waiting for its result (clarify.lock —
      * VERIFIED: a normal int-id request {request_id, question_id, answer, profile};
@@ -339,7 +341,7 @@ class WsClient(
                 // Heartbeat response: string id "heartbeat-<n>" with a result/error and no
                 // method — this is what sets the official Lco6;->F flag (Lco6;->H @0072).
                 if (sid.startsWith("heartbeat-") && el["method"] == null) {
-                    heartbeatAcked = true
+                    heartbeatAcked.set(true)
                     return
                 }
                 // server → client request, id "srq-<hex>", method = capability name
@@ -351,17 +353,7 @@ class WsClient(
             idEl is JsonPrimitive -> {
                 val id = idEl.content.toIntOrNull() ?: return
                 val deferred = pending.remove(id) ?: return
-                val err = el["error"] as? JsonObject
-                if (err != null) {
-                    deferred.completeExceptionally(
-                        RpcException(
-                            err["code"]?.jsonPrimitive?.intOrNull ?: -1,
-                            err["message"]?.jsonPrimitive?.contentOrNullSafe() ?: "rpc error"
-                        )
-                    )
-                } else {
-                    deferred.complete(el["result"] ?: JsonObject(emptyMap()))
-                }
+                runCatching { decodeRpcReply(el) }.fold(deferred::complete, deferred::completeExceptionally)
             }
         }
     }

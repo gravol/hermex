@@ -362,10 +362,8 @@ class NtfyReplyService : Service() {
                     answer == null ->
                         Outcome.Unconfirmed("No confirmation after ${REPLY_TIMEOUT_MIN} minutes — your " +
                             "reply was accepted but the answer was not confirmed. Open the session to check.")
-                    answer.second == "error" ->
-                        Outcome.Accepted("The turn ended with an error — the answer is in the session, " +
-                            "not previewed here.")
-                    else -> Outcome.Answered(answer.first)
+                    else -> ReplyCorrelation.completionNotice(answer.second)?.let { Outcome.Accepted(it) }
+                        ?: Outcome.Answered(answer.first)
                 }
             }
             ReplyCorrelation.Submit.INJECTED ->

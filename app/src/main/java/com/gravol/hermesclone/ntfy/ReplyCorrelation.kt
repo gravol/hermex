@@ -20,6 +20,14 @@ package com.gravol.hermesclone.ntfy
  *    or may not have been admitted; never auto-retry, never claim failure.
  */
 object ReplyCorrelation {
+    /** Only an explicitly completed turn may expose answer text in a notification. */
+    fun completionNotice(status: String?): String? = when (status) {
+        "complete" -> null
+        "interrupted" -> "The turn was interrupted — open the session to check."
+        "error" -> "The turn ended with an error — open the session to check."
+        else -> "Completion status was not confirmed — open the session to check."
+    }
+
     enum class Submit { ANSWERABLE, INJECTED, QUEUED, UNKNOWN }
 
     /** Map a prompt.submit result status to what we may honestly claim. */
