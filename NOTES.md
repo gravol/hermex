@@ -401,3 +401,19 @@ Crash handler in AppViewModel.init -> files/crash. PITFALL: AndroidViewModel
 constructor param `app` is NOT visible in methods — use getApplication<Application>().
 PITFALL2: gateways pref = one JSON blob; key-based masking missed the password
 FIELD inside it — mask with regex on the value. Verified on-device: *** only.
+
+## vc76/vc77 — Saved Themes + ntfy delivery RELEASED (0.5.28-ntfy, 2026-11-29)
+Commit 2d26658 on clone-parity (pushed, remote verified) on top of vc75 5d427ac8.
+Release v0.5.28-ntfy published: Latest, non-draft, non-prerelease, targets 2d26658,
+asset app-release.apk (id 807315500). Release-signed with the approved existing key
+(cert SHA-256 fde07f5c…b4cb2c, same identity as v0.5.26-appearance — reuse approved
+for THIS release only; key exposure/rotation still open). APK sha256
+5238fc44224f7c5d8bb633568e7b9601665218bc0fb17a874f02833d37127b5b; downloaded asset
+re-verified byte-identical (work/ntfy-vc77/release-evidence/). Tests 73, 0 fail/err/skip.
+vc76: Saved Themes list (pinned read-only Official baseline; save/apply/rename/
+delete-confirm), device-local. vc77: app-native ntfy (Settings ▸ Notifications):
+user server/topics/optional token, specialUse FGS WS subscriber, status + honest
+Test Connection, tap opens app; this lineage never had FCM — docs/ntfy-delivery.md.
+Pixel8 bench still DEBUG-signed vc77 (debug→release needs one uninstall — not done).
+Open: signing-key rotation decision; session deep-link, inline reply, turn-finished
+end-to-end, gateway publisher wiring — all explicitly not claimed in release notes.
