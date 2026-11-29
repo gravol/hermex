@@ -112,6 +112,8 @@ data class ChatState(
     val shortId: String? = null,
     val profile: String = "",
     val title: String = "",
+    /** UI entry presentation only: agent-header landing versus New Session sheet. */
+    val agentLanding: Boolean = false,
     val model: String? = null,
     /** session.resume info.provider — /model command display (VERIFIED: resume info carries it) */
     val provider: String? = null,
@@ -1622,7 +1624,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun newSession(profile: String) {
+    fun newSession(profile: String, agentLanding: Boolean = false) {
         val w = ws ?: return
         viewModelScope.launch {
             val res = runCatching {
@@ -1640,7 +1642,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val longId = res?.get("stored_session_id")?.jsonPrimitive?.contentOrNull
             if (longId != null) {
                 if (!short.isNullOrBlank()) liveIdMap[short] = longId
-                openChat(SessionRow(longId, "New session", null), profile, short)
+                openChat(SessionRow(longId, "New session", null), profile, short, agentLanding)
             }
         }
     }
@@ -1656,11 +1658,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      *   defer_history:true, omit_messages:true, close_on_disconnect:false) —
      *   result carries session_id (SHORT live id), session_key, running, status, info{model,title,...}.
      */
-    fun openChat(row: SessionRow, profile: String, shortId: String? = null) {
+    fun openChat(row: SessionRow, profile: String, shortId: String? = null, agentLanding: Boolean = false) {
         _state.update {
             it.copy(chat = ChatState(
                 open = true, longId = row.id, profile = profile,
-                title = row.title, shortId = shortId, loading = true,
+                title = row.title, shortId = shortId, loading = true, agentLanding = agentLanding,
                 row = row,
                 queued = restoreQueue(row.id),
             ))

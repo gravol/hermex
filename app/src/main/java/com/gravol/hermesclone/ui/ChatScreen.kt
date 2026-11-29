@@ -365,7 +365,7 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
             // vc49 header: inline left row — back | avatar + title | More (no floating pill)
             Row(
                 Modifier.fillMaxWidth().statusBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
@@ -376,17 +376,19 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
                     Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back",
                         tint = HmTextPrimary, modifier = Modifier.size(20.dp))
                 }
-                Spacer(Modifier.width(10.dp))
-                AgentAvatar(name = agentName, bitmap = st.avatars[chat.profile])
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(12.dp))
+                AgentAvatar(name = agentName, bitmap = st.avatars[chat.profile], avatarSize = 36.dp)
+                Spacer(Modifier.width(12.dp))
                 Text(
-                    chat.title.ifBlank { "New session" },
-                    fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                    if (chat.messages.isEmpty() && chat.agentLanding) agentName
+                    else if (chat.title == "New session") "New Session" else chat.title.ifBlank { agentName },
+                    fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
                     color = HmTextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                         .clip(RoundedCornerShape(8.dp))
                         .clickable { vm.openChatSettings(true) },
                 )
+                Box {
                 Box(
                     Modifier.size(44.dp).clip(CircleShape).background(HmSurface)
                         .clickable { chatMore = true },
@@ -398,9 +400,10 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
                 DropdownMenu(
                     expanded = chatMore,
                     onDismissRequest = { chatMore = false },
-                    containerColor = Color(0xFF0C1A3C),
+                    containerColor = HmSurface,
                     shape = RoundedCornerShape(14.dp),
                     tonalElevation = 0.dp,
+                    modifier = Modifier.width(234.dp),
                 ) {
                     // vc52 (official vc49 crawl 2026-11-27): the More menu has NO
                     // Session Settings row — the header title opens it (off-v50-chatmore.png).
@@ -425,6 +428,7 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
                         chatMore = false
                         vm.openDeleteDialog()
                     }
+                }
                 }
             }
         },
@@ -474,29 +478,34 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
                 // vc49 new-chat hero (shot official49-newchat.png):
                 // "What are we working on in <Workspace>?" + hint line
                 Column(
-                    Modifier.weight(1f).fillMaxWidth().padding(horizontal = 28.dp),
+                    Modifier.weight(1f).fillMaxWidth().padding(horizontal = 28.dp)
+                        .padding(top = if (chat.agentLanding) 48.dp else 84.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
+                    verticalArrangement = Arrangement.Top,
                 ) {
-                    AgentAvatar(name = agentName, bitmap = st.avatars[chat.profile], avatarSize = 110.dp) // vc49 hero blob
-                    Spacer(Modifier.height(20.dp))
+                    if (chat.agentLanding) {
+                        EmptyChatMascot(size = 64.dp)
+                        Spacer(Modifier.height(20.dp))
+                    }
                     // vc52: workspace name is a clickable chip that opens the
                     // Choose Workspace sheet (off-v50-hero.png: chip + muted "?").
                     // Compose 1.7.6 has no SpanStyle.ClickabilityStyle — detect the
                     // tap position and hit-test the chip's character range instead.
-                    val wsPrefix = "What are we working on in "
+                    val wsPrefix = "What are we working on\nin "
                     var wsLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
                     Text(
-                        buildAnnotatedString {
+                        if (chat.agentLanding) AnnotatedString("What are we working on?") else buildAnnotatedString {
                             withStyle(SpanStyle(color = HmTextPrimary)) {
                                 append(wsPrefix)
                             }
-                            withStyle(SpanStyle(color = HmLiveBlue, fontWeight = FontWeight.Bold)) {
+                            withStyle(SpanStyle(color = HmTextPrimary, fontWeight = FontWeight.Bold,
+                                textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)) {
                                 append(workspaceLabel)
                             }
                             withStyle(SpanStyle(color = HmTextPrimary)) { append("?") }
                         },
-                        fontSize = 22.sp, fontWeight = FontWeight.SemiBold, lineHeight = 30.sp,
+                        fontSize = if (chat.agentLanding) 20.sp else 22.sp,
+                        fontWeight = FontWeight.SemiBold, lineHeight = if (chat.agentLanding) 27.sp else 30.sp,
                         textAlign = TextAlign.Center,
                         onTextLayout = { wsLayout = it },
                         modifier = Modifier.pointerInput(workspaceLabel) {
@@ -510,8 +519,10 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
                     )
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        "Tap the name to work in a project or another folder.",
-                        color = HmTextMuted, fontSize = 13.sp, textAlign = TextAlign.Center,
+                        if (chat.agentLanding) "Ask a question, share an idea, or give your agent something to do."
+                        else "Tap the name to work in a project or another folder.",
+                        color = HmTextMuted, fontSize = if (chat.agentLanding) 17.sp else 13.sp,
+                        lineHeight = 20.sp, textAlign = TextAlign.Center,
                     )
                 }
             } else {
@@ -534,8 +545,8 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
                     state = listState,
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                        start = 12.dp, end = 12.dp, top = 8.dp, bottom = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                        start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(24.dp),
                 ) {
                     items(renderedMsgs, key = { it.key }) { msg ->
                         val turn = turnMap[msg.key]
@@ -596,7 +607,7 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
         BackHandler { attachMenu = false }
         Box(Modifier.fillMaxSize().clickable { attachMenu = false })
     }
-    if (chat.settingsSheet) SessionSettingsSheet(vm, st, chat, workspaceLabel)
+    if (chat.settingsSheet) VisualSessionSettingsSheet(vm, st, chat, workspaceLabel)
     if (workspaceSheet) WorkspacePickerSheet(workspaceLabel, onDismiss = { workspaceSheet = false })
     if (chat.renameTarget) ChatRenameDialog(vm, chat.title)
 
@@ -682,156 +693,14 @@ private data class KbTrack(
 private fun ChatMoreItem(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String,
                          color: androidx.compose.ui.graphics.Color = HmTextPrimary, onClick: () -> Unit) {
     DropdownMenuItem(
-        text = { Text(label, color = color, fontSize = 15.sp) },
+        text = { Text(label, color = color, fontSize = 17.sp) },
         leadingIcon = { Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(20.dp)) },
         onClick = onClick,
     )
 }
 
-// ---------------------------------------------------------------------------
-// Session Settings sheet — vc49 parity (official49-sessionsettings-1/2.png):
-// title "Session Settings"; context-usage card (session.context_breakdown, VERIFIED
-// live 2026-11-26); Title / Workspace ("Home Folder") / Profile rows; "Show in this
-// chat" with SIX toggles (Memory updates added; Tool calls subtitle reworded).
+// Session settings/details presentation lives in SessionSettingsVisual.kt.
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun SessionSettingsSheet(vm: AppViewModel, st: UiState, chat: ChatState, workspaceLabel: String) {
-    // vc52: official sheet opens FULLY expanded (handle ~109dp down — off-v50-sessionsettings.png)
-    val sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    LaunchedEffect(Unit) { sheetState.expand() }
-    ModalBottomSheet(
-        onDismissRequest = { vm.openChatSettings(false) },
-        containerColor = HmSurface,
-        sheetState = sheetState,
-        dragHandle = { BottomSheetDefaults.DragHandle(color = HmTextMuted) },
-    ) {
-        Column(Modifier.padding(horizontal = 20.dp, vertical = 6.dp).padding(bottom = 28.dp)
-            .heightIn(min = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp - 160).dp)
-            .verticalScroll(rememberScrollState())) {
-            Text("Session Settings", color = HmTextPrimary, fontSize = 18.sp,
-                fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 12.dp))
-            ContextUsageCard(chat)
-            SettingLine("Title", chat.title.ifBlank { "Session" }) { vm.openChatRename(true) }
-            // vc52: official Workspace/Profile values sit RIGHT of the label on the same row
-            SettingLineRight("Workspace", workspaceLabel)
-            SettingLineRight("Profile", if (chat.profile.isBlank() || chat.profile == "default") "Hermes" else chat.profile)
-            Text("Show in this chat", color = HmTextMuted, fontSize = 13.sp,
-                modifier = Modifier.padding(top = 14.dp, bottom = 4.dp))
-            // vc49 reworded subtitle (official49-sessionsettings-2.png)
-            // official order (Lahi;->c @004d-@0060) + official subtitles (Lcw2;->c)
-            ToggleLine("Memory updates", "Shows a note when Hermes updates its memory or skills after a turn.",
-                st.chatPrefs.memoryUpdates) { vm.setChatPref("memory_updates", it) }
-            ToggleLine("Link previews", "Shows a preview card for each web page a reply links to. Previews are loaded by this phone.",
-                st.chatPrefs.linkPreviews) { vm.setChatPref("link_previews", it) }
-            ToggleLine("Fold finished turns", "Collapses tool calls and thinking into one row once Hermes has answered.",
-                st.chatPrefs.foldFinishedTurns) { vm.setChatPref("fold_turns", it) }
-            ToggleLine("Device actions", "Shows calendar, health and other device requests between messages.",
-                st.chatPrefs.deviceActions) { vm.setChatPref("device_actions", it) }
-            ToggleLine("Thinking", "Shows the model\u2019s reasoning before it answers, when the model provides it.",
-                st.chatPrefs.showThinking) { vm.setChatPref("thinking", it) }
-            ToggleLine("Tool calls", "Shows the tools Hermes uses between messages.",
-                st.chatPrefs.showToolCalls) { vm.setChatPref("tool_calls", it) }
-            HorizontalDivider(color = HmBorder.copy(alpha = 0.5f), modifier = Modifier.padding(vertical = 10.dp))
-            SettingLine("Session details", null, chevron = true) {
-                vm.openChatSettings(false); vm.openModelSheet()
-            }
-        }
-    }
-}
-
-/** Context-usage card (official49-sessionsettings-1.png): "135K of 500K" big number +
- *  percent + bar + category dots. Data from session.context_breakdown (VERIFIED live). */
-@Composable
-private fun ContextUsageCard(chat: ChatState) {
-    Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-            .background(Color(0xFF0B1734)).padding(14.dp),
-    ) {
-        if (chat.contextLoading) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = HmLiveBlue)
-                Spacer(Modifier.width(10.dp))
-                Text("Loading usage…", color = HmTextMuted, fontSize = 13.sp)
-            }
-        }
-        val c = chat.context
-        if (c != null) {
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(fmtTokens(c.used), color = HmTextPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Text(" of ${fmtTokens(c.max)}", color = HmTextMuted, fontSize = 14.sp,
-                    modifier = Modifier.padding(bottom = 4.dp))
-                Spacer(Modifier.weight(1f))
-                Text("${c.percent}%", color = HmLiveBlue, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            }
-            Spacer(Modifier.height(8.dp))
-            // custom bar (avoids material3 progress API churn across versions)
-            Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(HmSurface)) {
-                Box(Modifier.fillMaxWidth(fraction = (c.percent / 100f).coerceIn(0f, 1f))
-                    .height(6.dp).clip(CircleShape).background(HmLiveBlue))
-            }
-            if (c.categories.isNotEmpty()) {
-                Spacer(Modifier.height(10.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    c.categories.forEach { cat ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(8.dp).clip(CircleShape).background(parseHex(cat.color)))
-                            Spacer(Modifier.width(5.dp))
-                            Text(cat.label, color = HmTextMuted, fontSize = 11.sp)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-private fun fmtTokens(n: Int): String = when {
-    n >= 1_000_000 -> "${n / 1_000_000}M"
-    n >= 1000 -> "${n / 1000}K"
-    else -> "$n"
-}
-
-private fun parseHex(s: String): Color = runCatching {
-    Color(android.graphics.Color.parseColor(if (s.startsWith("#")) s else "#$s"))
-}.getOrDefault(HmLiveBlue)
-
-@Composable
-private fun SettingLine(label: String, value: String?, chevron: Boolean = false, onClick: (() -> Unit)? = null) {
-    Row(
-        Modifier.fillMaxWidth()
-            .then(if (onClick != null) Modifier.clip(RoundedCornerShape(10.dp)).clickable { onClick() } else Modifier)
-            .padding(vertical = 12.dp, horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(label, color = HmTextMuted, fontSize = 12.sp)
-            if (value != null) Text(value, color = HmTextPrimary, fontSize = 15.sp,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
-        }
-        if (chevron) Icon(Icons.Outlined.ChevronRight, null, tint = HmTextMuted,
-            modifier = Modifier.size(18.dp))
-    }
-}
-
-// vc52: official Session Settings Workspace/Profile rows — label left, value right, one row.
-@Composable
-private fun SettingLineRight(label: String, value: String) {
-    Row(
-        Modifier.fillMaxWidth().padding(vertical = 12.dp, horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(label, color = HmTextMuted, fontSize = 15.sp, modifier = Modifier.weight(1f))
-        Text(value, color = HmTextPrimary, fontSize = 15.sp,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}
-
-// vc52 RENDER-ONLY port of the official Choose Workspace sheet (off-v50-workspace.png):
-// centered title, "Projects and folders" search field, Home Folder default row
-// ("Work without a project" subline), Projects ▸ New Project…, Recent Directories
-// (needs server listing — not shown, no backend work requested), Choose Folder… footer.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun WorkspacePickerSheet(workspaceLabel: String, onDismiss: () -> Unit) {
@@ -1224,7 +1093,7 @@ private fun MdText(raw: String) {
                                     fontWeight = FontWeight.Bold, lineHeight = 24.sp,
                                     modifier = Modifier.padding(top = 4.dp))
                             }
-                            l.isNotBlank() -> Text(inlineMd(l), color = HmTextPrimary, fontSize = 14.sp, lineHeight = 20.sp)
+                            l.isNotBlank() -> Text(inlineMd(l), color = HmTextPrimary, fontSize = 17.sp, lineHeight = 24.sp)
                         }
                         j++
                     }
@@ -1338,25 +1207,22 @@ private fun MessageRow(
                     .widthIn(max = 360.dp)
                     .clip(RoundedCornerShape(24.dp))
                     .background(HmUserBubble)
-                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                    .padding(horizontal = 15.dp, vertical = 10.dp),
             ) {
-                Text(msg.content, color = HmTextPrimary, fontSize = 16.sp, lineHeight = 23.sp)
+                Text(msg.content, color = HmTextPrimary, fontSize = 17.sp, lineHeight = 24.sp)
             }
             if (msg.reactions.isNotEmpty()) ReactionChips(msg.reactions.map { it.emoji })
-            if (showActions) {
-                // vc49 user-pill actions: Copy + Edit (no long-press menu anymore)
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(top = 2.dp, end = 2.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(top = 2.dp)) {
+                if (showActions) {
                     MsgAction("Copy", Icons.Filled.ContentCopy, onCopy)
                     MsgAction("Edit", Icons.Filled.Edit, onEdit)
                 }
-            }
-            msg.ts?.let {
-                Text(
-                    userStamp(it), color = HmTextMuted, fontSize = 12.sp,
-                    modifier = Modifier.padding(top = 2.dp, end = 4.dp),
-                )
+                msg.ts?.let {
+                    Text(userStamp(it), color = HmTextMuted, fontSize = 11.sp,
+                        modifier = Modifier.padding(start = 2.dp))
+                }
             }
         }
         return
@@ -1465,7 +1331,7 @@ private fun MessageRow(
             // exactly these strings (verified on official 2026-11-26).
             Row(verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.padding(top = 2.dp)) {
-                Text(msg.ts?.let { userStamp(it) } ?: "", color = HmTextMuted, fontSize = 12.sp,
+                Text(msg.ts?.let { userStamp(it) } ?: "", color = HmTextMuted, fontSize = 11.sp,
                     modifier = Modifier.padding(end = 6.dp))
                 MsgAction("Copy", Icons.Filled.ContentCopy, onCopy)
                 MsgAction("React", Icons.Filled.EmojiEmotions, onReact)
@@ -1500,7 +1366,7 @@ private fun ReactionChips(emojis: List<String>) {
 
 /** Official user-row stamp: "Nov 23, 8:59 PM" */
 private fun userStamp(epochSec: Long): String =
-    java.text.SimpleDateFormat("MMM d, h:mm a", java.util.Locale.US)
+    java.text.SimpleDateFormat("MMM d, HH:mm", java.util.Locale.US)
         .format(java.util.Date(epochSec * 1000))
 
 /**

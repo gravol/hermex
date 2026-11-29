@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -240,7 +241,7 @@ fun HomeScreen(vm: AppViewModel, onOpenGateways: () -> Unit, onSettings: () -> U
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                            start = 8.dp, end = 8.dp, top = 8.dp, bottom = 96.dp,
+                            start = 8.dp, end = 8.dp, top = 5.dp, bottom = 96.dp,
                         ),
                     ) {
                         val q = st.query.trim().lowercase()
@@ -306,7 +307,7 @@ fun HomeScreen(vm: AppViewModel, onOpenGateways: () -> Unit, onSettings: () -> U
                                         avatar = st.avatars[key],
                                         updatedAt = rows.maxOfOrNull { it.updatedAt ?: 0L }?.takeIf { it > 0 },
                                         expanded = expanded,
-                                        onClick = { if (isAgentView) vm.toggleExpand(key) },
+                                        onClick = { if (isAgentView) vm.newSession(key, agentLanding = true) },
                                     )
                                 }
                                 if (st.filterView != 3) { // Agents only: headers only, no rows
@@ -324,8 +325,8 @@ fun HomeScreen(vm: AppViewModel, onOpenGateways: () -> Unit, onSettings: () -> U
                                             exit = shrinkVertically(tween(380)) + fadeOut(tween(300)),
                                         ) { rowFor(row) }
                                     }
-                                    val remaining = (group?.total ?: 0) - shownRows.size
-                                    if (isAgentView && expanded && group != null && (remaining > 0 ||
+                                    val remaining = (group?.total ?: 0) - if (expanded) shownRows.size else 0
+                                    if (isAgentView && group != null && (remaining > 0 ||
                                                 (group.total == null && rows.isNotEmpty() &&
                                                     rows.size % GatewayClient.PAGE_SIZE == 0))
                                     ) {
@@ -342,8 +343,19 @@ fun HomeScreen(vm: AppViewModel, onOpenGateways: () -> Unit, onSettings: () -> U
                                 }
                             }
                         }
-                        // vc49 bugfix: spacer so the pinned "Archived" overlay never overlaps the last row
-                        if (st.archived.isNotEmpty()) item(key = "archived-spacer") { Spacer(Modifier.height(72.dp)) }
+                        if (st.archived.isNotEmpty()) item(key = "archived-entry") {
+                            Row(Modifier.fillMaxWidth().padding(top = 16.dp)
+                                .clickable { vm.openArchived() }
+                                .padding(start = 12.dp, end = 28.dp, top = 14.dp, bottom = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Outlined.Archive, null, tint = HmTextPrimary, modifier = Modifier.size(28.dp))
+                                Spacer(Modifier.width(26.dp))
+                                Text("Archived", color = HmTextPrimary, fontSize = 17.sp, modifier = Modifier.weight(1f))
+                                Text(st.archived.size.toString(), color = HmTextMuted, fontSize = 16.sp)
+                                Spacer(Modifier.width(8.dp))
+                                Icon(Icons.Outlined.ArrowForwardIos, null, tint = HmTextMuted, modifier = Modifier.size(12.dp))
+                            }
+                        }
                     }
                 }
             }
@@ -354,25 +366,6 @@ fun HomeScreen(vm: AppViewModel, onOpenGateways: () -> Unit, onSettings: () -> U
                     onPick = { p -> composeSheet = false; vm.newSession(p) },
                     onDismiss = { composeSheet = false },
                 )
-            }
-            // official: "Archived" entry pinned at screen bottom while any session is archived
-            if (st.archived.isNotEmpty() && !searchOpen) {
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(start = 20.dp, bottom = 28.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { vm.openArchived() }
-                        .padding(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Outlined.Archive, contentDescription = null, tint = HmTextPrimary,
-                        modifier = Modifier.size(22.dp))
-                    Spacer(Modifier.width(12.dp))
-                    Text("Archived", color = HmTextPrimary, fontSize = 16.sp)
-                    Spacer(Modifier.width(8.dp))
-                    Text(st.archived.size.toString(), color = HmTextMuted, fontSize = 16.sp)
-                }
             }
             // official snackbar: dark pill + green check, top center ("Conversation pinned")
             st.toast?.let { msg ->
@@ -443,10 +436,10 @@ private fun GroupHeader(
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .clickable { onClick() }
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 12.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AgentAvatar(name = name, bitmap = avatar)
+        AgentAvatar(name = name, bitmap = avatar, avatarSize = 32.dp)
         Spacer(Modifier.width(14.dp))
         Text(
             name,
@@ -522,7 +515,8 @@ private fun SessionChildRow(
             .padding(start = 12.dp)
             .clip(RoundedCornerShape(10.dp))
             .combinedClickable(onClick = onClick, onLongClick = { menuOpen = true })
-            .padding(horizontal = 4.dp, vertical = 7.25.dp),
+            .padding(horizontal = 4.dp)
+            .height(46.25.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // tree connector: vertical line + horizontal tick to the status dot (official layout).
@@ -534,7 +528,7 @@ private fun SessionChildRow(
         Canvas(
             modifier = Modifier
                 .width(30.dp)
-                .height(24.dp),
+                .fillMaxHeight(),
         ) {
             val stroke = 4f
             val r = 8.dp.toPx()
@@ -547,19 +541,20 @@ private fun SessionChildRow(
                 cubicTo(lx, cy - r / 2f, lx + r / 2f, cy, lx + r, cy)
                 lineTo(endX.coerceAtMost(lx + r + 14.dp.toPx()), cy)
             }
+            drawLine(HmTreeLine, androidx.compose.ui.geometry.Offset(lx, 0f),
+                androidx.compose.ui.geometry.Offset(lx, size.height), strokeWidth = stroke)
             drawPath(path, HmTreeLine, style = Stroke(width = stroke))
         }
-        Spacer(Modifier.width(10.dp))
         Box(
             modifier = Modifier
                 .size(8.dp)
                 .clip(CircleShape)
                 .background(if (working) HmLiveBlue else HmLiveBlue.copy(alpha = 0.45f)),
         )
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(4.dp))
         Text(
             row.title,
-            color = HmTextPrimary, fontSize = 15.sp,
+            color = HmTextPrimary, fontSize = 17.sp, lineHeight = 22.sp,
             modifier = Modifier.weight(1f),
             maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
@@ -639,18 +634,17 @@ private fun MoreSessionsRow(count: Int, loading: Boolean, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 12.dp, end = 12.dp)
+            .padding(start = 16.dp, end = 12.dp)
             .clip(RoundedCornerShape(10.dp))
             .clickable(enabled = !loading) { onClick() }
-            .padding(vertical = 10.dp),
+            .height(44.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // official: the group's tree line elbows into a tick reaching this row (no dot).
         Canvas(
             modifier = Modifier
                 .width(30.dp)
-                .height(24.dp)
-                .padding(start = 30.dp),
+                .height(44.dp),
         ) {
             val stroke = 4f
             val r = 8.dp.toPx()
@@ -664,7 +658,7 @@ private fun MoreSessionsRow(count: Int, loading: Boolean, onClick: () -> Unit) {
             }
             drawPath(path, HmTreeLine, style = Stroke(width = stroke))
         }
-        Spacer(Modifier.width(16.dp))
+        Spacer(Modifier.width(12.dp))
         if (loading) {
             CircularProgressIndicator(modifier = Modifier.size(14.dp),
                 strokeWidth = 2.dp, color = HmPurple)
@@ -674,7 +668,7 @@ private fun MoreSessionsRow(count: Int, loading: Boolean, onClick: () -> Unit) {
             if (count > 0) pluralStringResource(
                 R.plurals.more_sessions, count, count,
             ) else stringResource(R.string.more_sessions_loading),
-            color = HmTextMuted, fontSize = 14.sp,
+            color = HmTextMuted, fontSize = 15.sp, lineHeight = 21.sp,
             modifier = Modifier.weight(1f),
         )
         Icon(
@@ -794,13 +788,14 @@ private fun ComposeSheet(
     LaunchedEffect(Unit) { sheetState.expand() }
     androidx.compose.material3.ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = HmBackground,
+        containerColor = HmSheetSurface,
         sheetState = sheetState,
     ) {
-        Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
-            .heightIn(min = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp - 160).dp)) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+            .heightIn(min = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp - 195).dp)) {
+            Spacer(Modifier.height(17.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Start a new session", color = HmTextPrimary, fontSize = 19.sp,
+                Text("Start a new session", color = HmTextPrimary, fontSize = 20.sp,
                     fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                 Box(
                     modifier = Modifier.size(44.dp).clip(CircleShape).background(HmSurface),
@@ -817,24 +812,24 @@ private fun ComposeSheet(
                     .background(HmSurface).padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Outlined.Search, null, tint = HmTextMuted, modifier = Modifier.size(18.dp))
+                Icon(Icons.Outlined.Search, null, tint = HmTextMuted, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(10.dp))
                 androidx.compose.foundation.text.BasicTextField(
                     value = query,
                     onValueChange = { query = it },
                     singleLine = true,
-                    textStyle = androidx.compose.ui.text.TextStyle(color = HmTextPrimary, fontSize = 14.sp),
+                    textStyle = androidx.compose.ui.text.TextStyle(color = HmTextPrimary, fontSize = 17.sp, fontFamily = HmFontFamily),
                     cursorBrush = androidx.compose.ui.graphics.SolidColor(HmPurple),
                     modifier = Modifier.fillMaxWidth(),
                     decorationBox = { inner ->
                         Box {
-                            if (query.isEmpty()) Text("Search agents", color = HmTextMuted, fontSize = 14.sp)
+                            if (query.isEmpty()) Text("Search agents", color = HmTextMuted, fontSize = 17.sp)
                             inner()
                         }
                     },
                 )
             }
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(12.dp))
             // vc52: official has NO "New group" row in the agent list — the affordance is
             // only the people button top-right (off-v50-newsheet.png). Row removed.
             shown.forEach { p ->
@@ -842,14 +837,14 @@ private fun ComposeSheet(
                     modifier = Modifier.fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
                         .clickable { onPick(p) }
-                        .padding(vertical = 12.dp),
+                        .padding(vertical = 15.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    AgentAvatar(name = p, bitmap = avatars[p])
-                    Spacer(Modifier.width(16.dp))
-                    Text(if (p == "default") "Hermes" else p, color = HmTextPrimary, fontSize = 16.sp)
+                    AgentAvatar(name = p, bitmap = avatars[p], avatarSize = 34.dp)
+                    Spacer(Modifier.width(20.dp))
+                    Text(if (p == "default") "Hermes" else p, color = HmTextPrimary, fontSize = 17.sp)
                 }
-                Box(Modifier.fillMaxWidth().height(1.dp).background(HmBorder.copy(alpha = 0.5f)))
+                Box(Modifier.fillMaxWidth().height(0.5.dp).background(HmCardBorder))
             }
             note?.let {
                 Text(it, color = HmTextMuted, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))

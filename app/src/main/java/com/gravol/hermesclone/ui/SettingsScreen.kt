@@ -2,6 +2,7 @@ package com.gravol.hermesclone.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -120,7 +121,7 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit, onOpenGateways: () -> U
                 .padding(pad)
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 16.dp).padding(top = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             // CONTINUE WITH NOUS banner (off-v50-settings.png: art left, CENTERED caps
@@ -198,8 +199,10 @@ internal fun SettingCard(content: @Composable androidx.compose.foundation.layout
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(HmSurface.copy(alpha = 0.55f)),
+            .clip(RoundedCornerShape(22.dp))
+            .background(HmSheetSurface)
+            .border(1.dp, HmCardBorder, RoundedCornerShape(22.dp))
+            .padding(vertical = 8.dp),
         content = content,
     )
 }
@@ -216,15 +219,16 @@ internal fun SettingRow(
         Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 15.dp),
+            .padding(horizontal = 24.dp)
+            .height(52.5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = null, tint = HmTextPrimary, modifier = Modifier.size(20.dp))
+        Icon(icon, contentDescription = null, tint = HmTextPrimary, modifier = Modifier.size(22.dp))
         Spacer(Modifier.width(16.dp))
-        Text(label, color = HmTextPrimary, fontSize = 16.sp, modifier = Modifier.weight(1f))
+        Text(label, color = HmTextPrimary, fontSize = 17.sp, lineHeight = 22.sp, modifier = Modifier.weight(1f))
         if (value != null) {
-            Text(value, color = HmTextMuted, fontSize = 14.sp)
-            Spacer(Modifier.width(8.dp))
+            Text(value, color = HmTextMuted, fontSize = 16.sp)
+            Spacer(Modifier.width(16.dp))
         }
         if (trailingIcon != null) {
             Icon(trailingIcon, null, tint = HmTextMuted, modifier = Modifier.size(18.dp))
@@ -236,7 +240,7 @@ internal fun SettingRow(
 
 @Composable
 internal fun SettingDivider() {
-    Box(Modifier.padding(horizontal = 16.dp).height(1.dp).background(HmBorder.copy(alpha = 0.4f)))
+    Box(Modifier.padding(horizontal = 20.dp).height(0.5.dp).background(HmCardBorder))
 }
 
 // Shared scaffold for the sub-screens: circular back + title (official pattern).

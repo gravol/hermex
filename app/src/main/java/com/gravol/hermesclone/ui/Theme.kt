@@ -10,6 +10,8 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontVariation
+import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.unit.sp
 import com.gravol.hermesclone.R
 
@@ -44,10 +46,23 @@ val HmTableBody = Color(0xFF070727)
 
 // Official default font setting: "Rounded — Nunito, soft rounded shapes · Default"
 // (enum c30 in decompiled sources; default constant c30.o).
+// Nunito is a variable font whose default wght axis is 200, not 400.
+// Declare each requested weight explicitly; family names alone retain ExtraLight.
+@OptIn(ExperimentalTextApi::class)
 val HmFontFamily = FontFamily(
-    Font(R.font.nunito),
-    Font(R.font.nunito_italic, style = FontStyle.Italic),
+    *listOf(400, 500, 600, 700, 800, 900).flatMap { w ->
+        listOf(
+            Font(R.font.nunito, weight = FontWeight(w),
+                variationSettings = FontVariation.Settings(FontVariation.weight(w))),
+            Font(R.font.nunito_italic, weight = FontWeight(w), style = FontStyle.Italic,
+                variationSettings = FontVariation.Settings(FontVariation.weight(w))),
+        )
+    }.toTypedArray(),
 )
+// Sheet/card fill measured from installed official vc49 at density 356.
+// Composer retains its independently sampled blue surface (HmSurface).
+val HmSheetSurface = Color(0xFF12123A)
+val HmCardBorder = Color(0xFF29294C)
 
 // This material3 version has no Typography(defaultFontFamily=...), so every slot
 // carries Nunito explicitly — Text() defaults then inherit it.
