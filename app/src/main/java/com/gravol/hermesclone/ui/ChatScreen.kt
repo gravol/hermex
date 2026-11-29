@@ -1964,7 +1964,7 @@ private fun ChatComposer(
                     .weight(1f)
                     .clip(RoundedCornerShape(28.dp))
                     .background(HmSurface)
-                    .padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                    .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 12.dp),
             ) {
             OutlinedTextField(
                     value = text,
