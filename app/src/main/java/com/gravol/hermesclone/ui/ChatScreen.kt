@@ -96,6 +96,8 @@ import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextLayoutResult
@@ -469,6 +471,13 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
         if (sid != null) { vm.openChatById(sid, chat.profile.ifBlank { "default" }, null); return }
         if (st.clonePrefs.openInHermes) webUrl = norm else openExternalUrl(norm)
     }
+    // vc92: long-press on a link is the explicit "give me the browser" gesture, so it
+    // always leaves the app — including session deep links and regardless of the
+    // "Open links in Hermes Agent" toggle. Tap keeps the existing routing above.
+    fun openMessageUrlExternal(url: String) {
+        val norm = com.gravol.hermesclone.util.LinkPreviewRules.normalize(url) ?: return
+        openExternalUrl(norm)
+    }
 
     androidx.compose.material3.Scaffold(
         topBar = {
@@ -697,6 +706,7 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
                             streamReplies = st.clonePrefs.streamReplies,
                             linkPreviews = effPrefs.linkPreviews,
                             onUrl = ::openMessageUrl,
+                            onUrlLong = ::openMessageUrlExternal,
                             showRegenerate = msg.key == lastAssistantKey,
                             onCopy = {
                                 clipboard.setText(AnnotatedString(msg.content))
@@ -720,6 +730,7 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
                                 streamReplies = st.clonePrefs.streamReplies,
                                 linkPreviews = effPrefs.linkPreviews,
                                 onUrl = ::openMessageUrl,
+                                onUrlLong = ::openMessageUrlExternal,
                                 defaultExpandTurn = !effPrefs.foldFinishedTurns)
                         }
                     }
@@ -1195,7 +1206,7 @@ private fun ClarifyBody(vm: AppViewModel, srq: PendingSrq) {
  *  pipe tables rendered as rounded cards (header #131331 / body #070727, centered
  *  columns) instead of raw pipe text (shot official49-chat-scroll2.png). */
 @Composable
-private fun MdText(raw: String, onUrl: (String) -> Unit = {}) {
+private fun MdText(raw: String, onUrl: (String) -> Unit = {}, onUrlLong: (String) -> Unit = onUrl) {
     val blocks = raw.split("```")
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         blocks.forEachIndexed { i, block ->
@@ -1235,14 +1246,14 @@ private fun MdText(raw: String, onUrl: (String) -> Unit = {}) {
                         when {
                             h != null -> {
                                 val level = h.groupValues[1].length
-                                LinkableText(inlineMd(h.groupValues[2]), onUrl, color = HmTextPrimary,
+                                LinkableText(inlineMd(h.groupValues[2]), onUrl, onUrlLong, color = HmTextPrimary,
                                     fontSize = (19 - level).coerceIn(14, 18).sp,
                                     fontWeight = FontWeight.Bold, lineHeight = 24.sp,
                                     modifier = Modifier.padding(top = 4.dp))
                             }
                             // vc81: official body pitch measured 56.5px @density356 on the
                             // matched session = 25.4dp ≈ 17sp × 1.5 (clone was 54px/24sp)
-                            l.isNotBlank() -> LinkableText(inlineMd(l), onUrl, color = HmTextPrimary,
+                            l.isNotBlank() -> LinkableText(inlineMd(l), onUrl, onUrlLong, color = HmTextPrimary,
                                 fontSize = 17.sp, lineHeight = 25.5.sp)
                         }
                         j++
@@ -1353,11 +1364,17 @@ private fun inlineMd(line: String): AnnotatedString = buildAnnotatedString {
  * vc80: Text with clickable link annotations. Compose 1.7.6 has no SpanStyle click
  * style (same pattern as the vc52 hero workspace chip): capture the layout, hit-test
  * the tap offset, look up the "hmurl" string annotation at that character.
+ *
+ * vc92: long-press a link → always the system browser, regardless of the
+ * "Open links in Hermes Agent" setting (tap keeps honouring it). The gesture is only
+ * claimed when the DOWN lands on a link annotation — a press that starts on ordinary
+ * text is left unconsumed so SelectionContainer's long-press-to-select still works.
  */
 @Composable
 private fun LinkableText(
     text: AnnotatedString,
     onUrl: (String) -> Unit,
+    onUrlLong: (String) -> Unit = onUrl,
     color: androidx.compose.ui.graphics.Color,
     fontSize: androidx.compose.ui.unit.TextUnit,
     lineHeight: androidx.compose.ui.unit.TextUnit,
@@ -1369,11 +1386,34 @@ private fun LinkableText(
         text, color = color, fontSize = fontSize, lineHeight = lineHeight, fontWeight = fontWeight,
         onTextLayout = { layout = it },
         modifier = modifier.pointerInput(text) {
-            detectTapGestures { offset ->
-                val l = layout ?: return@detectTapGestures
-                val idx = l.getOffsetForPosition(offset)
-                text.getStringAnnotations(TAG_URL, idx, idx).firstOrNull()
-                    ?.let { onUrl(it.item) }
+            val longMs = viewConfiguration.longPressTimeoutMillis
+            val slop2 = viewConfiguration.touchSlop * viewConfiguration.touchSlop
+            awaitEachGesture {
+                val down = awaitFirstDown(false)
+                val l = layout ?: return@awaitEachGesture
+                val hit = l.getOffsetForPosition(down.position)
+                val url = text.getStringAnnotations(TAG_URL, hit, hit).firstOrNull()?.item
+                    ?: return@awaitEachGesture   // not a link: leave it to text selection
+                val x0 = down.position.x
+                val y0 = down.position.y
+                val startMs = down.uptimeMillis
+                var firedLong = false
+                while (true) {
+                    val ch = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                    if (!ch.pressed) {                 // lifted: a tap unless long already fired
+                        if (!firedLong) { ch.consume(); onUrl(url) }
+                        break
+                    }
+                    if (ch.isConsumed) break
+                    val dx = ch.position.x - x0
+                    val dy = ch.position.y - y0
+                    if (dx * dx + dy * dy > slop2) break
+                    if (!firedLong && ch.uptimeMillis - startMs >= longMs) {
+                        firedLong = true
+                        ch.consume()
+                        onUrlLong(url)
+                    }
+                }
             }
         },
     )
@@ -1446,6 +1486,7 @@ private fun MessageRow(
     // vc80: "Link previews" gate + link-click destination callback
     linkPreviews: Boolean = true,
     onUrl: (String) -> Unit = {},
+    onUrlLong: (String) -> Unit = onUrl,
     onCopy: () -> Unit = {},
     onReact: () -> Unit = {},
     onBranch: () -> Unit = {},
@@ -1551,7 +1592,7 @@ private fun MessageRow(
         if (showTools && (turnTools.isNotEmpty() || msg.tools.isNotEmpty())) {
             TurnPill(if (turnTools.isNotEmpty()) turnTools else msg.tools,
                 key = msg.key, defaultExpanded = defaultExpandTurn, durationSec = turnDurationSec,
-                hiddenMsgs = turnHidden, onUrl = onUrl,
+                hiddenMsgs = turnHidden, onUrl = onUrl, onUrlLong = onUrlLong,
                 modifier = Modifier.padding(bottom = 6.dp))
         }
         // vc79: streamReplies=Off → the growing answer is not painted until the turn
@@ -1565,8 +1606,8 @@ private fun MessageRow(
             // Skipped while streaming (token-by-token replacement makes handles
             // thrash); the finished message is selectable the moment it settles.
             val body: @Composable () -> Unit = {
-                if (msg.streaming) MdText(msg.content, onUrl)
-                else SelectionContainer { MdText(msg.content, onUrl) }
+                if (msg.streaming) MdText(msg.content, onUrl, onUrlLong)
+                else SelectionContainer { MdText(msg.content, onUrl, onUrlLong) }
             }
             if (msg.role == "assistant" && chatStyle == 1) {
                 // Bubbles: official assistant chat card (measured #272740 on the
@@ -1675,7 +1716,8 @@ private fun userStamp(epochSec: Long): String =
 @Composable
 private fun TurnPill(tools: List<ToolCard>, key: String, defaultExpanded: Boolean = false,
                      durationSec: Int? = null, hiddenMsgs: List<ChatMsg> = emptyList(),
-                     onUrl: (String) -> Unit = {}, modifier: Modifier = Modifier) {
+                     onUrl: (String) -> Unit = {}, onUrlLong: (String) -> Unit = onUrl,
+                     modifier: Modifier = Modifier) {
     var expanded by remember(key) { mutableStateOf(defaultExpanded) }
     val commands = tools.count { it.name == "terminal" }
     val others = tools.size - commands
@@ -1710,7 +1752,7 @@ private fun TurnPill(tools: List<ToolCard>, key: String, defaultExpanded: Boolea
             HorizontalDivider(color = HmBorder.copy(alpha = 0.35f), thickness = 1.dp)
             AnimatedVisibility(visible = expanded) {
                 Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
-                    hiddenMsgs.forEach { SelectionContainer { MdText(it.content, onUrl) } }
+                    hiddenMsgs.forEach { SelectionContainer { MdText(it.content, onUrl, onUrlLong) } }
                 }
             }
         }
