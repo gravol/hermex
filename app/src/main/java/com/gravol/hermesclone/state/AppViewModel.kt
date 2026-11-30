@@ -247,6 +247,7 @@ data class UiState(
     val liveLevel: Float = 0f,         // vc87: live mic input level 0..1 (meter + diagnostics)
     val liveRms: Int = 0,              // vc88: raw frame RMS + active VAD threshold, shown on-screen
     val liveThr: Int = 0,              // vc88: raw frame RMS + active VAD threshold, shown on-screen
+    val ttsReplies: Boolean = false,   // vc91: speak assistant replies in normal chats
     val liveTuneOpen: Boolean = false, // vc90: Tune panel visibility
     val liveVadManual: Boolean = false,
     val liveVadThr: Int = 1200,        // manual threshold
@@ -737,6 +738,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     init {
+        // vc91: restore "read replies" pref
+        runCatching {
+            val sp = appContext.getSharedPreferences("hermex_clone", android.content.Context.MODE_PRIVATE)
+            if (sp.getBoolean("tts_replies", false)) _state.update { it.copy(ttsReplies = true) }
+        }
         // vc71: crash capture — full stacktraces survive force-close so a crash the
         // user can't reproduce is still exportable from the Debug screen.
         runCatching {
@@ -1985,6 +1991,71 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     @Volatile private var liveTtsReady = false
     @Volatile private var liveTtsFailed = false
 
+    // vc91: bind TTS explicitly to GrapheneOS Speech Services (piper) when
+    // installed — tts_default is null on a fresh GrapheneOS device, so the
+    // default-engine constructor silently never binds ("stop failed: not
+    // bound to TTS engine"). Falls back to system default otherwise.
+    private fun ttsEnginePkg(): String? {
+        val pkg = "app.grapheneos.speechservices"
+        val has = runCatching {
+            appContext.packageManager.resolveService(
+                android.content.Intent("android.intent.action.TTS_SERVICE").setPackage(pkg), 0) != null
+        }.getOrDefault(false)
+        return if (has) pkg else null
+    }
+
+    // vc91: "Read replies" — speak the final assistant text of each turn in
+    // normal chats using the same engine Live Mode uses (GrapheneOS Speech
+    // Services / piper). Sanitized: code blocks and URLs don't read well.
+    private var replyTts: TextToSpeech? = null
+    @Volatile private var replyTtsReady = false
+
+    fun toggleTtsReplies() {
+        val on = !_state.value.ttsReplies
+        _state.update { it.copy(ttsReplies = on) }
+        appContext.getSharedPreferences("hermex_clone", android.content.Context.MODE_PRIVATE)
+            .edit().putBoolean("tts_replies", on).apply()
+        if (on) initReplyTts() else runCatching { replyTts?.stop() }
+    }
+
+    private fun initReplyTts() {
+        if (replyTts != null) return
+        replyTts = TextToSpeech(appContext, { status ->
+            DebugLog.log(DebugLog.DICT, "reply tts bind status=$status engine=${ttsEnginePkg()}")
+            if (status == TextToSpeech.SUCCESS) {
+                replyTts?.language = java.util.Locale.US
+                replyTtsReady = true
+                // speak any reply that arrived while the engine was booting
+                pendingSpeak?.let { txt -> pendingSpeak = null; speakNow(txt) }
+            } else {
+                liveTtsFailed = true
+                DebugLog.log(DebugLog.DICT, "reply tts bind failed status=$status")
+            }
+        }, ttsEnginePkg())
+    }
+
+    private var pendingSpeak: String? = null
+    private fun speakNow(text: String) {
+        runCatching {
+            @Suppress("DEPRECATION")
+            replyTts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "reply-${System.nanoTime()}")
+        }
+    }
+
+    private fun speakReply(raw: String) {
+        if (!_state.value.ttsReplies || _state.value.liveOpen) return
+        val txt = raw
+            .replace(Regex("```[\\s\\S]*?```"), " code block omitted ")
+            .replace(Regex("\\[([^\\]]*)\\]\\([^\\)]*\\)"), "$1")  // [text](url) -> text
+            .replace(Regex("https?://\\S+"), " link ")
+            .replace(Regex("[*_`#]"), "")
+            .replace(Regex("\\s+"), " ")
+            .trim().take(1500)
+        if (txt.isEmpty()) return
+        if (!replyTtsReady) { pendingSpeak = txt; initReplyTts(); return }
+        speakNow(txt)
+    }
+
     fun openLiveMode() {
         if (_state.value.chat.shortId == null && _state.value.chat.longId == null) {
             _state.update { it.copy(toast = "open a chat first") }; autoClearToast(); return
@@ -2028,7 +2099,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun initLiveTts() {
         if (liveTts != null) return
-        liveTts = TextToSpeech(appContext) { status ->
+        liveTts = TextToSpeech(appContext, { status ->
             if (status == TextToSpeech.SUCCESS) {
                 liveTts?.setLanguage(java.util.Locale.US)
                 liveTts!!.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
@@ -2046,7 +2117,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 liveTtsFailed = true
                 _state.update { it.copy(liveNote = "no TTS engine — replies shown as text") }
             }
-        }
+        }, ttsEnginePkg())
     }
 
     @Volatile private var liveTtsDone = false
@@ -3143,6 +3214,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // skill scaffold rows are hidden in the official transcript (display_kind=hidden)
         showUserRow: Boolean = true,
     ) {
+        // vc91: barge-in — a new message cuts spoken replies
+        runCatching { replyTts?.stop() }
         if (text.isBlank()) return
         // vc57 (VERIFIED official 1.0.0-54): slash text is intercepted client-side BEFORE
         // any session/ws gating — /help ran in the new-chat hero with no session at all.
@@ -3555,6 +3628,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         messages = st.chat.messages + done,
                     ))
                 }
+                // vc91: speak the finished reply (skipped while Live Mode owns TTS)
+                _state.value.chat.messages.lastOrNull()?.let { speakReply(it.content) }
                 // Official behavior (VERIFIED 2026-11-27): after message.complete the
                 // official's transcript shows SERVER ROWS — each API round-trip as its own
                 // message (Thought line + tool summary + stamp), not our single merged

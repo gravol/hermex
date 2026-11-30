@@ -14,8 +14,8 @@ android {
         applicationId = "com.gravol.hermesclone"
         minSdk = 26
         targetSdk = 35
-        versionCode = 90
-        versionName = "0.5.41-live-tune"
+        versionCode = 91
+        versionName = "0.5.42-read-replies"
     }
 
 

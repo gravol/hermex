@@ -4,6 +4,14 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- vc91: Android 11+ package visibility — without this the TTS service
+         (GrapheneOS Speech Services) is invisible: resolveService returns null
+         and explicit binding fails with status=-1. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
     <!-- vc77: app-native ntfy delivery (the ONLY background transport in this lineage —
          there is no FCM/native-push code to disable; see docs/ntfy-delivery.md). -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />

@@ -66,6 +66,7 @@ import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Insights
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Edit
@@ -539,6 +540,11 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
                         chatMore = false; vm.openExecution()
                     }
                     HorizontalDivider(color = HmBorder.copy(alpha = 0.5f), modifier = Modifier.padding(vertical = 4.dp))
+                    // vc91: speak each finished reply (same engine as Live Mode)
+                    ChatMoreItem(Icons.Filled.VolumeUp,
+                        if (st.ttsReplies) "Read replies ✓" else "Read replies") {
+                        chatMore = false; vm.toggleTtsReplies()
+                    }
                     ChatMoreItem(Icons.Filled.History, "Routines") {
                         chatMore = false; vm.openRoutines()
                     }
