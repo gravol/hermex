@@ -42,6 +42,24 @@ class LinkPreviewRulesTest {
         assertEquals("https://ex.example/x", LinkPreviewRules.normalize("https://ex.example/x"))
     }
 
+    @Test fun normalizeClickableKeepsPrivateAndTailscaleIpsClickable() {
+        // vc93: clicks are the user's authorized action — Tailscale/LAN links must be
+        // clickable even though preview FETCHES of them are blocked (SSRF gate).
+        val clickables = listOf(
+            "http://100.80.204.66:8899/bin4_iso.png",   // CGNAT (Tailscale)
+            "http://192.168.1.70:8095/",                // LAN
+            "http://10.0.0.1/x",                        // RFC1918
+        )
+        clickables.forEach { u ->
+            assertEquals(u, LinkPreviewRules.normalizeClickable(u))
+            assertNull("fetch path must still block $u", LinkPreviewRules.normalize(u))
+        }
+        // structural rules still apply on the click path
+        assertNull(LinkPreviewRules.normalizeClickable("file:///etc/passwd"))
+        assertNull(LinkPreviewRules.normalizeClickable("https://user:pass@ex.example/"))
+        assertNull(LinkPreviewRules.normalizeClickable("https:///nohost"))
+    }
+
     @Test fun bareUrlAtOnlyMatchesAtPosition() {
         val line = "go https://a.example now"
         val hit = LinkPreviewRules.bareUrlAt(line, 3)!!

@@ -14,8 +14,8 @@ android {
         applicationId = "com.gravol.hermesclone"
         minSdk = 26
         targetSdk = 35
-        versionCode = 92
-        versionName = "0.5.43-link-longpress"
+        versionCode = 93
+        versionName = "0.5.44-link-clickable-ip"
     }
 
 

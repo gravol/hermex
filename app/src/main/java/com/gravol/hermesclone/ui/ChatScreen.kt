@@ -460,7 +460,9 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
         }.onFailure { vm.showToast("No app can open this link") }
     }
     fun openMessageUrl(url: String) {
-        val norm = com.gravol.hermesclone.util.LinkPreviewRules.normalize(url) ?: return
+        // vc93: click path uses normalizeClickable — Tailscale/LAN literal IPs are valid
+        // click targets (the SSRF gate in normalize() is for preview FETCHES only).
+        val norm = com.gravol.hermesclone.util.LinkPreviewRules.normalizeClickable(url) ?: return
         val sid = runCatching {
             val uri = java.net.URI(norm)
             ((uri.path ?: "") + "/" + (uri.fragment ?: ""))
@@ -475,7 +477,7 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
     // always leaves the app — including session deep links and regardless of the
     // "Open links in Hermes Agent" toggle. Tap keeps the existing routing above.
     fun openMessageUrlExternal(url: String) {
-        val norm = com.gravol.hermesclone.util.LinkPreviewRules.normalize(url) ?: return
+        val norm = com.gravol.hermesclone.util.LinkPreviewRules.normalizeClickable(url) ?: return
         openExternalUrl(norm)
     }
 
@@ -1320,7 +1322,7 @@ private fun inlineMd(line: String): AnnotatedString = buildAnnotatedString {
                 val end = if (close > 0) line.indexOf(')', close + 2) else -1
                 if (end > 0) {
                     val url = com.gravol.hermesclone.util.LinkPreviewRules
-                        .normalize(line.substring(close + 2, end))
+                        .normalizeClickable(line.substring(close + 2, end))
                     val start = length
                     withStyle(SpanStyle(color = HmLiveBlue)) { append(line.substring(i + 1, close)) }
                     if (url != null) addStringAnnotation(TAG_URL, url, start, length)
@@ -1330,7 +1332,7 @@ private fun inlineMd(line: String): AnnotatedString = buildAnnotatedString {
             // bare http(s) URL → blue + clickable
             line[i] == 'h' && com.gravol.hermesclone.util.LinkPreviewRules.bareUrlAt(line, i) != null -> {
                 val bare = com.gravol.hermesclone.util.LinkPreviewRules.bareUrlAt(line, i)!!
-                val url = com.gravol.hermesclone.util.LinkPreviewRules.normalize(bare.first)
+                val url = com.gravol.hermesclone.util.LinkPreviewRules.normalizeClickable(bare.first)
                 val start = length
                 withStyle(SpanStyle(color = HmLiveBlue)) { append(line.substring(i, bare.second)) }
                 if (url != null) addStringAnnotation(TAG_URL, url, start, length)

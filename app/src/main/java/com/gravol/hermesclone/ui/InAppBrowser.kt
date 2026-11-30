@@ -58,7 +58,7 @@ internal fun InAppBrowser(
     // a redirect must never leave the origin of the page you didn't end up on in the chrome.
     var displayHost by remember {
         mutableStateOf(
-            LinkPreviewRules.normalize(initialUrl)
+            LinkPreviewRules.normalizeClickable(initialUrl)
                 ?.let { runCatching { java.net.URI(it).host }.getOrNull() } ?: "Browser"
         )
     }
@@ -137,14 +137,17 @@ internal fun InAppBrowser(
                                 val u = request.url.toString()
                                 // http/https load inside the WebView; non-http(s)
                                 // (file:, intent:, tel:, mailto:…) → blocked, no-op
-                                return LinkPreviewRules.normalize(u) == null
+                                // vc93: in-app browsing is user-initiated navigation —
+                                // clickable policy (private/Tailscale hosts allowed),
+                                // not the background-preview SSRF gate.
+                                return LinkPreviewRules.normalizeClickable(u) == null
                             }
                             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
                                 loading = true
                                 failedUrl = null // new navigation starts clean
                                 // vc81: chrome + Open-in-external follow the ACTUAL validated
                                 // http(s) navigation (incl. redirects), never the initial URL
-                                val safe = url?.let { LinkPreviewRules.normalize(it) }
+                                val safe = url?.let { LinkPreviewRules.normalizeClickable(it) }
                                 if (safe != null) {
                                     webUrl = safe
                                     runCatching { java.net.URI(safe).host }.getOrNull()

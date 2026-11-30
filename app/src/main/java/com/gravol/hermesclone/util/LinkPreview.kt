@@ -95,6 +95,25 @@ object LinkPreviewRules {
         return uri.toString()
     }
 
+    /**
+     * Click-path variant of [normalize]: same structural validation (http/https, host
+     * present, no userinfo, sane port) but WITHOUT the routability gate. The gate exists
+     * so link-preview FETCHES can't be steered at private/CGNAT hosts (SSRF); a user
+     * clicking a link on their own device is an authorized action — Jeff's links are
+     * routinely Tailscale IPs (100.64/10, 192.168/16), and gating clicks on them made
+     * every such URL unclickable (vc93). Never use this for fetching.
+     */
+    fun normalizeClickable(raw: String): String? {
+        val trimmed = raw.trim().trimEnd('.', ',', ';', ':', '!', '?', ')', ']', '»', '"', '\'')
+        val uri = runCatching { URI(trimmed) }.getOrNull() ?: return null
+        val scheme = uri.scheme?.lowercase() ?: return null
+        if (scheme != "http" && scheme != "https") return null
+        if (uri.host.isNullOrBlank()) return null
+        if (!uri.userInfo.isNullOrBlank()) return null // never forward credentials
+        if (uri.port >= 0 && (uri.port < 1 || uri.port > 65535)) return null
+        return uri.toString()
+    }
+
     /** SSRF policy: true = safe to FETCH (publicly routable). User clicks are not gated here. */
     fun isPubliclyRoutable(addr: InetAddress): Boolean {
         if (addr.isLoopbackAddress || addr.isSiteLocalAddress || addr.isLinkLocalAddress ||
