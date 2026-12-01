@@ -737,7 +737,60 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * vc94: PRESENCE heartbeat — the direct "I'm looking at this chat" signal.
+     *
+     * The server-side push watcher (hermes-ops turnwatch) used to GUESS whether
+     * the user was watching from turn-lease timing, and every window heuristic
+     * leaked (the gateway releases the lease before the final message row lands).
+     * Now the app states it: while a chat is on screen and the app is in the
+     * foreground, ping `session.presence` every 15s; the gateway's row expires
+     * 45s after the last ping, so closing the app or leaving the chat resumes
+     * pushes within a minute with no close-frame and no cleanup.
+     * Design + reversal: docs/PRESENCE_WATCHING_SYSTEM.md.
+     */
+    private var presenceJob: Job? = null
+    private var appForeground = true
+
+    companion object {
+        /** Ping cadence: covers 3 intervals of slack vs the gateway's 45s row TTL. */
+        private const val PRESENCE_HEARTBEAT_SEC = 15
+    }
+
+    private fun restartPresenceLoop() {
+        presenceJob?.cancel()
+        presenceJob = viewModelScope.launch {
+            while (true) {
+                val chat = _state.value.chat
+                val w = ws
+                if (appForeground && chat.open && chat.longId.isNotEmpty() && w != null) {
+                    runCatching {
+                        w.rpc("session.presence", kotlinx.serialization.json.JsonObject(
+                            mapOf("session_id" to kotlinx.serialization.json.JsonPrimitive(chat.longId))))
+                    }
+                }
+                kotlinx.coroutines.delay(PRESENCE_HEARTBEAT_SEC * 1000L)
+            }
+        }
+    }
+
+    private fun bindPresenceLifecycle() {
+        androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.addObserver(
+            object : androidx.lifecycle.DefaultLifecycleObserver {
+                override fun onResume(owner: androidx.lifecycle.LifecycleOwner) {
+                    appForeground = true
+                    restartPresenceLoop()
+                }
+                override fun onPause(owner: androidx.lifecycle.LifecycleOwner) {
+                    appForeground = false
+                    // No final frame: the row self-expires. Saves a write on every background.
+                }
+            })
+    }
+
     init {
+        // vc94: presence heartbeat (watched-chat push suppression) — see docs/PRESENCE_WATCHING_SYSTEM.md
+        bindPresenceLifecycle()
         // vc91: restore "read replies" pref
         runCatching {
             val sp = appContext.getSharedPreferences("hermex_clone", android.content.Context.MODE_PRIVATE)
@@ -2538,6 +2591,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 queued = restoreQueue(row.id),
             ))
         }
+        restartPresenceLoop() // vc94: presence follows the chat immediately, not 15s later
         val c = client ?: return
         viewModelScope.launch {
             c.messages(row.id).onSuccess { msgs ->
@@ -2604,7 +2658,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun closeChat() = _state.update { it.copy(chat = ChatState()) }
+    fun closeChat() {
+        _state.update { it.copy(chat = ChatState()) }
+        restartPresenceLoop() // vc94: stop claiming presence for the closed chat
+    }
 
     /** vc84: ChatScreen's scroll tracker reports follow-intent transitions here (only on
      *  change — this is a per-layout-pass hot path, never call it unconditionally). */

@@ -14,8 +14,8 @@ android {
         applicationId = "com.gravol.hermesclone"
         minSdk = 26
         targetSdk = 35
-        versionCode = 93
-        versionName = "0.5.44-link-clickable-ip"
+        versionCode = 94
+        versionName = "0.5.45-presence"
     }
 
 
@@ -66,6 +66,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7") // vc84: repeatOnLifecycle
+    implementation("androidx.lifecycle:lifecycle-process:2.8.7") // vc94: ProcessLifecycleOwner for presence heartbeat
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
     // Official app ships Material3 1.4.0 (spring-based sheet motion); pin to match
