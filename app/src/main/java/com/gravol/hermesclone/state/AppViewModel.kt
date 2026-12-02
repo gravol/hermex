@@ -323,6 +323,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     private var client: GatewayClient? = null
+    /** epoch ms of the last local pin write; roster pruning skips pins younger than 3s (PATCH in flight) */
+    private var lastPinWriteAt = 0L
     private var ws: WsClient? = null
     // short live id -> long REST id, learned from session.active_list session_key (VERIFIED 2026-11-24)
     private val liveIdMap = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -1680,7 +1682,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         )
                         else -> st.modelSheet.copy(open = false, busy = false)
                     }
-                    st.copy(chat = st.chat.copy(model = newVal), modelSheet = sheet)
+                    // confirm_required = the server REFUSED the switch until confirmed;
+                    // updating the chip here made it show a model that was never applied
+                    // (Jeff: "model picker doesn't work" — chip changed, replies did not).
+                    val chat2 = if (needConfirm) st.chat else st.chat.copy(model = newVal)
+                    st.copy(chat = chat2, modelSheet = sheet)
                 }
             }.onFailure { e ->
                 _state.update { st ->
@@ -1730,6 +1736,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     val (arch, live) = merged.partition { isArch(it) }
                     val others = st.archived.filter { it.profile != profile }
+                    // Server is the source of truth once it answers: drop local pins the roster
+                    // now reports unpinned (a pin removed on the desktop must not linger here).
+                    // Guard against the PATCH-in-flight race: skip for 3s after a local write.
+                    val fresh = System.currentTimeMillis() - lastPinWriteAt > 3000
+                    val serverUnpinned = if (fresh)
+                        live.filter { !it.serverPinned }.flatMap { it.idCandidates }.toSet() else emptySet()
                     st.copy(
                         groups = st.groups + (profile to g.copy(
                             sessions = live,
@@ -1737,9 +1749,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             loadedPages = if (replace) 1 else g.loadedPages + 1,
                             loading = false,
                         )),
+                        pinnedIds = if (serverUnpinned.isEmpty()) st.pinnedIds
+                                    else st.pinnedIds - serverUnpinned,
                         archived = (others + arch).sortedByDescending { it.updatedAt ?: 0L },
                     )
                 }
+                localPrefs.edit().putString("pinned", _state.value.pinnedIds.joinToString(",")).apply()
                 orderGroupsByRecency() // re-sort once sessions land
             }.onFailure {
                 _state.update { st ->
@@ -1805,15 +1820,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- phase 7 menu parity (behaviors verified vs official 2026-11-24) ----
 
-    /** Pin is on-device only (official: row jumps to group top + yellow pin icon). */
+    /**
+     * Pin is durable server-side (official desktop session-pin-sync → PATCH /api/sessions/{id});
+     * the roster row's `pinned` flag is what floats the row on every device. Local prefs stay
+     * the instant visual + offline fallback, but the server write is what makes the pin real.
+     * A server-pinned row (row.serverPinned, e.g. pinned on the other phone) must UNPIN here.
+     */
     fun togglePin(row: SessionRow) {
         val pinned = _state.value.pinnedIds
-        val isPinned = row.idCandidates.any { it in pinned }
+        val isPinned = row.serverPinned || row.idCandidates.any { it in pinned }
         val next = if (isPinned) pinned - row.idCandidates
                    else pinned + row.idCandidates
         _state.update { it.copy(pinnedIds = next, toast = if (isPinned) "Conversation unpinned" else "Conversation pinned") }
         localPrefs.edit().putString("pinned", next.joinToString(",")).apply()
         autoClearToast()
+        val want = !isPinned
+        val c = client ?: return
+        lastPinWriteAt = System.currentTimeMillis()
+        viewModelScope.launch {
+            if (c.setPinned(row.id, want, row.profile).isFailure) {
+                val now = _state.value.pinnedIds
+                val reverted = if (want) now - row.idCandidates else now + row.idCandidates
+                _state.update { it.copy(pinnedIds = reverted, toast = "Couldn't save pin") }
+                localPrefs.edit().putString("pinned", reverted.joinToString(",")).apply()
+                autoClearToast()
+            }
+        }
     }
 
     private fun loadPins() {

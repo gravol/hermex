@@ -12,6 +12,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -410,6 +411,58 @@ class GatewayClient(rawBaseUrl: String) {
             }
         }.getOrNull()
     }
+
+    /**
+     * PATCH /api/sessions/{id} {pinned:bool} — the same durable write the desktop sidebar's
+     * session-pin-sync makes. The backend refuses an UNFENCED edit with 409
+     * client_upgrade_required (verified 2026-12-02: HMPIN PATCH -> 409), so mirror the
+     * desktop's fenced protocol: GET {id}/mutation-snapshot, then PATCH with
+     * request_id + expected_revision/generation (apps/desktop/src/api/sessions.ts
+     * mutateSessionHttp). A pre-fence backend has no snapshot route -> plain PATCH.
+     * Local prefs stay the instant visual; the server write is what floats the row on
+     * every device (roster `pinned`).
+     */
+    suspend fun setPinned(sessionId: String, pinned: Boolean, profile: String = ""): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val enc = { s: String -> java.net.URLEncoder.encode(s, "UTF-8") }
+                val path = "$baseUrl/api/sessions/" + enc(sessionId)
+                var lastCode = 0
+                for (attempt in 0..1) {
+                    // snapshot route missing => standalone/older runtime: base write, no fence
+                    val snap = runCatching {
+                        get(path + "/mutation-snapshot" + if (profile.isNotBlank()) "?profile=" + enc(profile) else "")
+                    }.getOrNull() as? JsonObject
+                    val body = buildJsonObject {
+                        put("pinned", JsonPrimitive(pinned))
+                        if (profile.isNotBlank()) put("profile", JsonPrimitive(profile))
+                        if (snap != null) {
+                            put("request_id", JsonPrimitive(java.util.UUID.randomUUID().toString()))
+                            (snap["runtime_revision"] as? JsonPrimitive)?.longOrNull
+                                ?.let { put("expected_revision", JsonPrimitive(it)) }
+                            (snap["runtime_generation"] as? JsonPrimitive)?.longOrNull
+                                ?.let { put("expected_generation", JsonPrimitive(it)) }
+                        }
+                    }
+                    val req = Request.Builder().url(path)
+                        .patch(body.toString().toRequestBody("application/json".toMediaType()))
+                        .build()
+                    val retry = http.newCall(req).execute().use { resp ->
+                        val text = resp.body?.string()
+                        android.util.Log.d("HMPIN", "PATCH $path -> ${resp.code} ${text?.take(200)}")
+                        lastCode = resp.code
+                        if (resp.isSuccessful) return@use false
+                        // revision raced another writer (desktop, other phone): re-read, retry once
+                        resp.code == 409 && (text ?: "").contains("revision_conflict")
+                    }
+                    if (!retry) {
+                        if (lastCode !in 200..299) error("http-$lastCode")
+                        return@runCatching
+                    }
+                }
+                error("http-$lastCode")
+            }
+        }
 
     private suspend fun get(url: String): JsonElement? = withContext(Dispatchers.IO) {
         val req = Request.Builder().url(url).get().build()
