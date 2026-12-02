@@ -37,6 +37,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusEvent
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.mutableIntStateOf
@@ -1884,6 +1886,19 @@ private fun ChatComposer(
     onModelClick: () -> Unit = {},
 ) {
     var text by remember { mutableStateOf("") }
+    // Foundation 1.8.1 persists the text field's scroller (WITH its orientation) via
+    // rememberSaveable. A turn that ends while the app is backgrounded restores the
+    // horizontal (single-line) scroller into the now multi-line composer and
+    // CoreTextField throws "Mismatching scroller orientation" on the first
+    // composition (14x launch crash, Pixel 10a; repro'd on Pixel 8 vc96).
+    // key(running) gives the field a fresh saveable slot on every mode flip, so a
+    // stale scroller can never restore into the opposite mode. Focus is re-requested
+    // after the flip so the IME survives a turn ending mid-type.
+    val composerFocus = androidx.compose.ui.focus.FocusRequester()
+    var composerHadFocus by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(running) {
+        if (composerHadFocus) runCatching { composerFocus.requestFocus() }
+    }
     val composerView = androidx.compose.ui.platform.LocalView.current
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     var barHPx by remember { mutableIntStateOf(0) }
@@ -2366,6 +2381,7 @@ private fun ChatComposer(
                     .background(HmSurface)
                     .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 12.dp),
             ) {
+            androidx.compose.runtime.key(running) {
             OutlinedTextField(
                     value = text,
                     onValueChange = { text = it },
@@ -2397,7 +2413,9 @@ private fun ChatComposer(
                     singleLine = running,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 140.dp),
+                        .heightIn(max = 140.dp)
+                        .focusRequester(composerFocus)
+                        .onFocusEvent { composerHadFocus = it.isFocused },
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = Color.Transparent,
                         unfocusedBorderColor = Color.Transparent,
@@ -2410,6 +2428,7 @@ private fun ChatComposer(
                     shape = RoundedCornerShape(22.dp),
                     maxLines = 5,
                 )
+            }
                 // vc65 action row inside the bubble: [+] · model chip · mic/send/stop
                 Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(

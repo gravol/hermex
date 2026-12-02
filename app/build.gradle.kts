@@ -14,8 +14,8 @@ android {
         applicationId = "com.gravol.hermesclone"
         minSdk = 26
         targetSdk = 35
-        versionCode = 96
-        versionName = "0.5.47-pin-sync"
+        versionCode = 97
+        versionName = "0.5.48-composer-scroll-fix"
     }
 
 
