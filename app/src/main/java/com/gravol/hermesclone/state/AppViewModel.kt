@@ -2787,11 +2787,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         fun pill() = ChatMsg("sl-u$uid", "user", text, ts = System.currentTimeMillis() / 1000, local = true)
         fun out(body: String) = ChatMsg("sl-a$uid", "assistant", body, ts = System.currentTimeMillis() / 1000, local = true)
         when (name) {
-            // VERIFIED: clears the local transcript view; NO server session created, no pill
-            "new" -> {
-                slashOverlays[chat.longId] = emptyList()
-                _state.update { st -> st.copy(chat = st.chat.copy(messages = emptyList(), streaming = null)) }
-            }
+            // /new = blank slate. The old branch cleared only the local transcript but
+            // kept chat.shortId/longId, so the next send went to the OLD session and
+            // the history resync reloaded the old transcript ("reverts to the old
+            // session", Jeff 2026-12-01). Official semantics: next message mints a
+            // session; our sessions are minted at hero open, so route /new through the
+            // same newSession() the New-chat FAB uses (same profile, blank chat).
+            "new" -> newSession(chat.profile)
             "model" -> appendRows(pill(), out(com.gravol.hermesclone.util.SlashCommands.modelMarkdown(chat.model, chat.provider)))
             "history" -> appendRows(pill(), out(com.gravol.hermesclone.util.SlashCommands.historyMarkdown(chat.messages, agentName)))
             // vc58: /usage — official card from session.usage (VERIFIED official dump 2026-11-28)
