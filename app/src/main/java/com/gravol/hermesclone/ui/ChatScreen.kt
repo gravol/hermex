@@ -985,6 +985,19 @@ private fun ModelSheet(vm: AppViewModel, ms: ModelSheetState) {
             if (ms.currentModel.isNotBlank())
                 Text("Current: ${ms.currentModel} \u00b7 ${ms.currentProvider}",
                     fontSize = 12.sp, color = HmTextMuted)
+            // confirm_required lands here mid-list: the note+button used to render only at
+            // the very bottom of the scroll, so a tap on any row above the fold looked like
+            // "nothing happened". Pin the confirm block under the header so it is always seen.
+            if (ms.pending != null) {
+                Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                    ms.note?.let { Text(it, fontSize = 12.sp, color = HmPurple) }
+                    TextButton(
+                        onClick = { vm.confirmPendingModel() },
+                        enabled = !ms.busy,
+                        modifier = Modifier.align(Alignment.End),
+                    ) { Text("Confirm switch", fontSize = 13.sp, color = HmLiveBlue) }
+                }
+            }
             if (ms.loading) {
                 Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = HmLiveBlue, modifier = Modifier.size(24.dp))
@@ -1039,17 +1052,12 @@ private fun ModelSheet(vm: AppViewModel, ms: ModelSheetState) {
                     Text("Switching\u2026", fontSize = 12.sp, color = HmTextMuted)
                 }
             }
-            ms.note?.let {
+            // warning notes (endpoint unreachable etc.) stay at the bottom; pending
+            // confirmations render pinned under the header (see above) — no double render.
+            if (ms.pending == null) ms.note?.let {
                 Text(it, fontSize = 12.sp,
-                    color = if (ms.pending != null) HmPurple else HmDanger,
+                    color = HmDanger,
                     modifier = Modifier.padding(vertical = 6.dp))
-            }
-            if (ms.pending != null) {
-                TextButton(
-                    onClick = { vm.confirmPendingModel() },
-                    enabled = !ms.busy,
-                    modifier = Modifier.align(Alignment.End),
-                ) { Text("Confirm switch", fontSize = 13.sp, color = HmLiveBlue) }
             }
             Spacer(Modifier.height(28.dp))
         }
