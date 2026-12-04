@@ -123,13 +123,34 @@ data class PendingSrq(
 
 
 /** Phase 4: model.options provider row (VERIFIED payload: {model, provider,
- *  providers:[{slug,name,source,models:[str],is_current,authenticated,...}]}) */
+ *  providers:[{slug,name,source,models:[str],is_current,authenticated,...}]})
+ *  vc98: `authenticated` + per-model `capabilities` ({model:{fast,reasoning}}) are now parsed —
+ *  the server has always sent them; the sheet uses them to gate the Fast lever. */
+data class ModelCaps(val fast: Boolean = true, val reasoning: Boolean = true)
+
 data class ModelProviderRow(
     val slug: String,
     val name: String,
     val source: String,
     val models: List<String>,
     val isCurrent: Boolean,
+    /** null = server did not report (treat as usable); false = needs sign-in */
+    val authenticated: Boolean? = null,
+    val capabilities: Map<String, ModelCaps> = emptyMap(),
+)
+
+/** session.info lever state (server truth; VERIFIED server.py _session_info):
+ *  reasoning_effort "" = provider default, "none" = explicitly off, else a level
+ *  (minimal|low|medium|high|xhigh|max|ultra); reasoning_effort_wire = the level the route
+ *  clamp actually sends (== effort when verbatim; differs means "ultra sends max here"). */
+data class SessionLevers(
+    val model: String = "",
+    val provider: String = "",
+    val reasoningEffort: String = "",
+    val reasoningEffortWire: String = "",
+    val serviceTier: String = "",
+    val fast: Boolean = false,
+    val yolo: Boolean = false,
 )
 
 data class ModelSheetState(
@@ -143,4 +164,6 @@ data class ModelSheetState(
     val note: String? = null,
     /** slug+model awaiting confirm_expensive_model (VERIFIED: config.set model can return confirm_required) */
     val pending: Pair<String, String>? = null,
+    /** live lever state for the open chat (seeded from sessionLevers, kept fresh by session.info) */
+    val levers: SessionLevers = SessionLevers(),
 )

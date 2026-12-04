@@ -18,6 +18,8 @@ import com.gravol.hermesclone.model.ExecutionSnapshot
 import com.gravol.hermesclone.model.ClarifyQ
 import com.gravol.hermesclone.model.ModelProviderRow
 import com.gravol.hermesclone.model.ModelSheetState
+import com.gravol.hermesclone.model.ModelCaps
+import com.gravol.hermesclone.model.SessionLevers
 import com.gravol.hermesclone.model.PendingAttach
 import com.gravol.hermesclone.model.PendingSrq
 import com.gravol.hermesclone.model.ProfileInfo
@@ -1370,6 +1372,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         }) as? JsonObject)?.let { res ->
                             val short = res["session_id"]?.jsonPrimitive?.contentOrNull
                             if (!short.isNullOrBlank()) liveIdMap[short] = reSync.longId
+                            // vc98: seed levers from the resume `info` payload (see openChat)
+                            (res["info"] as? JsonObject)?.let { info ->
+                                val lv = parseLevers(info)
+                                short?.let { sessionLevers[it] = lv }
+                                sessionLevers[reSync.longId] = lv
+                                if (lv.reasoningEffort.isNotBlank() && lv.reasoningEffort != "none")
+                                    lastReasoningLevel = lv.reasoningEffort
+                            }
                             val isRunning = (res["running"] as? JsonPrimitive)?.booleanOrNull == true
                             android.util.Log.d("HMWATCH", "resync: resume running=$isRunning short=$short")
                             _state.update { st -> st.copy(chat = st.chat.copy(
@@ -1507,6 +1517,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
             }
+            // vc98 (model sheet levers): session.info is the server's authoritative snapshot —
+            // reasoning_effort ("" = provider default, "none" = off, else level), the route-clamped
+            // wire level, fast/service_tier and yolo. Emitted on resume, model switch, and every
+            // lever config.set, so the sheet never needs to guess its chip state.
+            "session.info" -> if (sessionId != null) {
+                val pl = payload as? JsonObject
+                if (pl != null) {
+                    val lv = parseLevers(pl)
+                    sessionLevers[sessionId] = lv
+                    liveIdMap[sessionId]?.let { sessionLevers[it] = lv }
+                    val st = _state.value
+                    val isCurrentChat = sessionId == st.chat.shortId ||
+                        liveIdMap[sessionId] == st.chat.shortId ||
+                        (st.chat.shortId?.let { liveIdMap[it] } == sessionId)
+                    if (lv.reasoningEffort.isNotBlank() && lv.reasoningEffort != "none")
+                        lastReasoningLevel = lv.reasoningEffort
+                    if (isCurrentChat && st.modelSheet.open) {
+                        _state.update { it.copy(modelSheet = it.modelSheet.copy(levers = lv, busy = false)) }
+                    }
+                }
+            }
             // phase 1 ignores chat-stream events (thinking.delta, message.delta, tool.complete, …)
             else -> Unit
         }
@@ -1629,8 +1660,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         models = (el["models"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
                             ?: emptyList(),
                         isCurrent = (el["is_current"] as? JsonPrimitive)?.booleanOrNull == true,
+                        authenticated = (el["authenticated"] as? JsonPrimitive)?.booleanOrNull,
+                        capabilities = (el["capabilities"] as? JsonObject)?.mapNotNull { (k, v) ->
+                            if (v !is JsonObject) return@mapNotNull null
+                            k to ModelCaps(
+                                fast = (v["fast"] as? JsonPrimitive)?.booleanOrNull ?: true,
+                                reasoning = (v["reasoning"] as? JsonPrimitive)?.booleanOrNull ?: true,
+                            )
+                        }?.toMap() ?: emptyMap(),
                     )
                 } ?: emptyList()
+                // seed levers from the latest session.info (server pushes it on resume/switch)
+                val sid = chat.shortId
+                val lv = sid?.let { sessionLevers[it] ?: liveIdMap[it]?.let { l -> sessionLevers[l] } }
+                    ?: SessionLevers()
                 _state.update { st ->
                     st.copy(modelSheet = st.modelSheet.copy(
                         loading = false,
@@ -1638,6 +1681,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         currentProvider = (res["provider"] as? JsonPrimitive)?.contentOrNull ?: "",
                         providers = provs,
                         expanded = provs.firstOrNull { it.isCurrent }?.slug,
+                        levers = lv,
                     ))
                 }
             }.onFailure { e ->
@@ -1652,6 +1696,71 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         it.copy(modelSheet = it.modelSheet.copy(
             expanded = if (it.modelSheet.expanded == slug) null else slug,
         ))
+    }
+
+    // ── vc98: model sheet levers ──────────────────────────────────────
+    // All three write session-scoped overrides via config.set (VERIFIED
+    // tui_gateway/methods_config_set.py): "reasoning" accepts minimal|low|medium|high|
+    // xhigh|max|ultra + none/show/hide/full/clamp; "fast" accepts fast|normal (4002 error
+    // when the model has no fast mode); "yolo" accepts on/off (session scope by default).
+    // Each success re-emits session.info, which refreshes the sheet (see handleEvent).
+    private val sessionLevers = java.util.concurrent.ConcurrentHashMap<String, SessionLevers>()
+    private var lastReasoningLevel = "medium"
+
+    private fun parseLevers(pl: JsonObject) = SessionLevers(
+        model = (pl["model"] as? JsonPrimitive)?.contentOrNull ?: "",
+        provider = (pl["provider"] as? JsonPrimitive)?.contentOrNull ?: "",
+        reasoningEffort = (pl["reasoning_effort"] as? JsonPrimitive)?.contentOrNull ?: "",
+        reasoningEffortWire = (pl["reasoning_effort_wire"] as? JsonPrimitive)?.contentOrNull ?: "",
+        serviceTier = (pl["service_tier"] as? JsonPrimitive)?.contentOrNull ?: "",
+        fast = (pl["fast"] as? JsonPrimitive)?.booleanOrNull == true,
+        yolo = (pl["yolo"] as? JsonPrimitive)?.booleanOrNull == true,
+    )
+
+    private fun leverRpc(key: String, value: String) {
+        val w = ws ?: return
+        val sid = _state.value.chat.shortId ?: return
+        _state.update { st -> st.copy(modelSheet = st.modelSheet.copy(busy = true, note = null)) }
+        viewModelScope.launch {
+            runCatching {
+                w.rpc("config.set", buildJsonObject {
+                    put("key", key); put("value", value); put("session_id", sid)
+                })
+            }.onFailure { e ->
+                _state.update { st -> st.copy(modelSheet = st.modelSheet.copy(
+                    busy = false, note = e.message ?: "$key '$value' failed")) }
+            }.onSuccess {
+                // session.info normally lands first and clears busy; this is the fallback.
+                _state.update { st -> st.copy(modelSheet = st.modelSheet.copy(busy = false)) }
+            }
+        }
+    }
+
+    fun setReasoningEffort(level: String) {
+        if (level != "none") lastReasoningLevel = level
+        leverRpc("reasoning", level)
+    }
+
+    /** Thinking chip: off -> reasoning none; on -> restore the last real level. */
+    fun toggleThinking() {
+        val cur = _state.value.modelSheet.levers.reasoningEffort
+        leverRpc("reasoning", if (cur.isNotBlank() && cur != "none") "none" else lastReasoningLevel)
+    }
+
+    fun toggleFast() {
+        leverRpc("fast", if (_state.value.modelSheet.levers.fast) "normal" else "fast")
+    }
+
+    fun toggleYolo() {
+        leverRpc("yolo", if (_state.value.modelSheet.levers.yolo) "off" else "on")
+    }
+
+    /** Per-model capability for the current sheet model (fast lever gating). */
+    fun currentModelCaps(): ModelCaps? {
+        val st = _state.value.modelSheet
+        val prov = st.providers.firstOrNull { it.isCurrent }
+            ?: st.providers.firstOrNull { it.slug == st.currentProvider.removePrefix("custom:") }
+        return prov?.capabilities?.get(st.currentModel)
     }
 
     fun pickModel(p: ModelProviderRow, model: String, confirmed: Boolean = false) {
@@ -2655,6 +2764,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val short = res["session_id"]?.jsonPrimitive?.contentOrNull
                 val info = res["info"] as? JsonObject
                 if (!short.isNullOrBlank()) liveIdMap[short] = row.id
+                // vc98: resume returns the lever snapshot in `info` (VERIFIED server
+                // methods_session.py:940 — _session_info rides the response, no event).
+                if (info != null) {
+                    val lv = parseLevers(info)
+                    short?.let { sessionLevers[it] = lv }
+                    sessionLevers[row.id] = lv
+                    if (lv.reasoningEffort.isNotBlank() && lv.reasoningEffort != "none")
+                        lastReasoningLevel = lv.reasoningEffort
+                    _state.update { st -> if (st.modelSheet.open) st.copy(
+                        modelSheet = st.modelSheet.copy(levers = lv)) else st }
+                }
                 _state.update { st -> st.copy(chat = st.chat.copy(
                     shortId = short ?: st.chat.shortId,
                     model = (info?.get("model") as? JsonPrimitive)?.contentOrNull ?: st.chat.model,

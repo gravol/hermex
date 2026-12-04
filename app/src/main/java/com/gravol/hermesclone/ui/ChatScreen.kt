@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -983,10 +984,67 @@ private fun ModelSheet(vm: AppViewModel, ms: ModelSheetState) {
                 .padding(horizontal = 16.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Text("Models", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = HmTextPrimary)
-            if (ms.currentModel.isNotBlank())
-                Text("Current: ${ms.currentModel} \u00b7 ${ms.currentProvider}",
-                    fontSize = 12.sp, color = HmTextMuted)
+            Text("Model", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = HmTextPrimary,
+                modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            // vc98: current-model card (official parity) — model name + provider + chevron.
+            // Tapping scrolls the accordion below to the current provider.
+            if (ms.currentModel.isNotBlank()) {
+                val currentSlug = ms.providers.firstOrNull { it.isCurrent }?.slug
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 8.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(HmSheetSurface)
+                        .border(1.dp, HmCardBorder, RoundedCornerShape(12.dp))
+                        .clickable(enabled = currentSlug != null) { vm.toggleProvider(currentSlug!!) }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(modelDisplayName(ms.currentModel), fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold, color = HmTextPrimary)
+                        Text(ms.currentProvider, fontSize = 12.sp, color = HmTextMuted)
+                    }
+                    Icon(Icons.Outlined.ChevronRight, contentDescription = null,
+                        tint = HmTextMuted, modifier = Modifier.size(18.dp))
+                }
+            }
+            // vc98 levers: state comes from session.info (server truth), never guessed.
+            if (ms.levers.model.isNotBlank()) {
+                val lv = ms.levers
+                val thinkingOn = lv.reasoningEffort != "none"
+                Text("Thinking", fontSize = 12.sp, color = HmTextMuted,
+                    modifier = Modifier.padding(top = 10.dp, bottom = 2.dp))
+                EffortSlider(active = lv.reasoningEffort, enabled = thinkingOn && !ms.busy,
+                    onPick = { vm.setReasoningEffort(it) })
+                if (lv.reasoningEffort.isBlank())
+                    Text("Provider default", fontSize = 11.sp, color = HmTextMuted,
+                        modifier = Modifier.padding(top = 2.dp))
+                if (thinkingOn && lv.reasoningEffort.isNotBlank() &&
+                    lv.reasoningEffortWire.isNotBlank() && lv.reasoningEffortWire != lv.reasoningEffort)
+                    Text("This route sends \u201c${modelDisplayName(lv.reasoningEffortWire)}\u201d",
+                        fontSize = 11.sp, color = HmPurple, modifier = Modifier.padding(top = 2.dp))
+                val caps = vm.currentModelCaps()
+                val fastApplicable = caps?.fast ?: true
+                Row(Modifier.fillMaxWidth().padding(top = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    LeverChip("Thinking", if (thinkingOn) "On" else "Off",
+                        active = thinkingOn, danger = false, enabled = !ms.busy,
+                        modifier = Modifier.weight(1f),
+                        onClick = { vm.toggleThinking() })
+                    LeverChip("Fast", when {
+                        !fastApplicable -> "n/a"
+                        lv.fast -> "On"
+                        else -> "Off"
+                    }, active = lv.fast && fastApplicable, danger = false,
+                        enabled = fastApplicable && !ms.busy,
+                        modifier = Modifier.weight(1f),
+                        onClick = { vm.toggleFast() })
+                    LeverChip("Approve", if (lv.yolo) "YOLO" else "Manual",
+                        active = lv.yolo, danger = true, enabled = !ms.busy,
+                        modifier = Modifier.weight(1f),
+                        onClick = { vm.toggleYolo() })
+                }
+            }
             // confirm_required lands here mid-list: the note+button used to render only at
             // the very bottom of the scroll, so a tap on any row above the fold looked like
             // "nothing happened". Pin the confirm block under the header so it is always seen.
@@ -1063,6 +1121,105 @@ private fun ModelSheet(vm: AppViewModel, ms: ModelSheetState) {
             }
             Spacer(Modifier.height(28.dp))
         }
+    }
+}
+
+/** Official effort levels (fc2 enum, VERIFIED decompiled vc49): the wire values are
+ *  minimal|low|medium|high|xhigh|max|ultra; display labels Min..Ultra. "Off" is the
+ *  Thinking chip (reasoning none), not a slider stop. */
+private val EFFORT_LEVELS = listOf(
+    "minimal" to "Min", "low" to "Low", "medium" to "Med", "high" to "High",
+    "xhigh" to "XHigh", "max" to "Max", "ultra" to "Ultra",
+)
+
+/** "unsloth-qwen38-flashnext-ud-iq2_xs" -> "Unsloth Qwen38 Flashnext Ud Iq2 Xs" (official card style) */
+private fun modelDisplayName(id: String): String =
+    id.split(Regex("[._\\-]+")).filter { it.isNotBlank() }
+        .joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
+
+@Composable
+private fun EffortSlider(active: String, enabled: Boolean, onPick: (String) -> Unit) {
+    Column(Modifier.fillMaxWidth()) {
+        Box(Modifier.fillMaxWidth().height(34.dp)) {
+            Box(
+                Modifier.fillMaxWidth().height(10.dp).align(Alignment.CenterStart)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(if (enabled) HmSurface else HmSurface.copy(alpha = 0.5f)),
+            )
+            Row(Modifier.fillMaxSize()) {
+                EFFORT_LEVELS.forEach { (lvl, _) ->
+                    val isActive = lvl == active && enabled
+                    Box(
+                        Modifier.weight(1f).fillMaxHeight()
+                            .clickable(enabled = enabled) { onPick(lvl) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (isActive) {
+                            Box(
+                                Modifier.size(26.dp).clip(CircleShape)
+                                    .background(HmLiveBlue)
+                                    .border(2.dp, HmPurple.copy(alpha = 0.6f), CircleShape),
+                            )
+                        } else {
+                            Box(
+                                Modifier.size(7.dp).clip(CircleShape)
+                                    .background(HmTextMuted.copy(alpha = if (enabled) 0.55f else 0.25f)),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 2.dp)) {
+            EFFORT_LEVELS.forEach { (lvl, label) ->
+                val isActive = lvl == active && enabled
+                Text(label, fontSize = 11.sp,
+                    color = if (isActive) HmLiveBlue else HmTextMuted,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.weight(1f).clip(RoundedCornerShape(6.dp))
+                        .clickable(enabled = enabled) { onPick(lvl) }
+                        .padding(vertical = 4.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun LeverChip(
+    title: String,
+    sub: String,
+    active: Boolean,
+    danger: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val bg = when {
+        danger && active -> HmDanger.copy(alpha = 0.22f)
+        active -> HmLiveBlue.copy(alpha = 0.16f)
+        else -> HmSheetSurface
+    }
+    val border = when {
+        danger && active -> HmDanger
+        active -> HmLiveBlue
+        else -> HmCardBorder
+    }
+    val onColor = when {
+        danger && active -> HmDanger
+        active -> HmLiveBlue
+        else -> HmTextMuted
+    }
+    Column(
+        modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(bg)
+            .border(1.dp, border, RoundedCornerShape(12.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+    ) {
+        Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+            color = if (danger && active) HmDanger else HmTextPrimary)
+        Text(sub, fontSize = 11.sp, color = onColor)
     }
 }
 
