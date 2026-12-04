@@ -322,6 +322,42 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     private val _state = MutableStateFlow(UiState())
+
+    /**
+     * vc100: live segment commit. The official app renders each API round-trip as its
+     * own row WHILE the turn runs (text segment + its Thought block + tool pill); the
+     * gateway only emits deltas + tool events (message.start/message.complete are
+     * per-TURN, verified in tui_gateway/prompt_turn.py), so segmentation must be
+     * committed client-side. Cut point = tool.start: the committed row carries
+     * everything streamed since the last cut (reasoning + text) plus the tool card
+     * that just started, mirroring the server's row shape (content + reasoning +
+     * tool_calls, finish_reason=tool_calls); a fresh empty live row opens for the
+     * next segment. The post-settle refetch in message.complete replaces these
+     * synthetic rows with the server's identical segmentation, so no dedupe is
+     * needed. Revert: git revert the vc100 commit (restores the single merged
+     * streaming bubble) and reinstall the previous release APK.
+     */
+    private fun commitLiveSegment(st: UiState, newTool: ToolCard? = null): UiState {
+        val now = System.currentTimeMillis() / 1000
+        val s = st.chat.streaming
+        if (s == null) {
+            if (newTool == null) return st
+            return st.copy(chat = st.chat.copy(
+                streaming = ChatMsg("s${System.nanoTime()}", "assistant", "", streaming = true,
+                    ts = now, tools = listOf(newTool))))
+        }
+        val empty = s.content.isEmpty() && s.reasoning.isEmpty() && s.tools.isEmpty()
+        if (empty && newTool != null) {
+            // nothing streamed yet: the card opens the row instead of committing an empty one
+            return st.copy(chat = st.chat.copy(streaming = s.copy(tools = s.tools + newTool)))
+        }
+        if (empty) return st
+        val committed = s.copy(streaming = false, tools = s.tools + listOfNotNull(newTool), ts = now)
+        return st.copy(chat = st.chat.copy(
+            messages = st.chat.messages + committed,
+            streaming = ChatMsg("s${System.nanoTime()}", "assistant", "", streaming = true, ts = now),
+        ))
+    }
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     private var client: GatewayClient? = null
@@ -3772,7 +3808,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 onTodoEvent(chat.shortId ?: chat.longId, payload)
             "message.start" -> _state.update { st ->
                 val turn = (pl?.get("turn_id") as? JsonPrimitive)?.contentOrNull ?: "${System.nanoTime()}"
+                // vc100: settle any leftover streaming row before opening the next turn's
+                val prev = st.chat.streaming
+                val settled = if (prev != null && (prev.content.isNotEmpty() || prev.reasoning.isNotEmpty()))
+                    st.chat.messages + prev.copy(streaming = false) else st.chat.messages
                 st.copy(chat = st.chat.copy(
+                    messages = settled,
                     streaming = ChatMsg("s${turn}", "assistant", "", streaming = true,
                         ts = System.currentTimeMillis() / 1000),
                     spinner = "", running = true, error = null,
@@ -3796,10 +3837,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     name = (pl?.get("name") as? JsonPrimitive)?.contentOrNull ?: "?",
                     context = (pl?.get("context") as? JsonPrimitive)?.contentOrNull ?: "",
                 )
-                _state.update { st ->
-                    val s = st.chat.streaming ?: ChatMsg("s${System.nanoTime()}", "assistant", "", streaming = true)
-                    st.copy(chat = st.chat.copy(streaming = s.copy(tools = s.tools + card)))
-                }
+                // vc100: tool boundary = segment cut. Commit the live row (reasoning + text
+                // + this card) and open a fresh row for the next segment, mirroring the
+                // official app's per-round-trip rows.
+                _state.update { st -> commitLiveSegment(st, card) }
             }
             "tool.complete" -> {
                 val tid = (pl?.get("tool_id") as? JsonPrimitive)?.contentOrNull
@@ -3811,10 +3852,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     else -> true
                 }
                 _state.update { st ->
-                    val s = st.chat.streaming ?: return@update st
-                    st.copy(chat = st.chat.copy(streaming = s.copy(tools = s.tools.map {
+                    val upd = { m: ChatMsg -> m.copy(tools = m.tools.map {
                         if (it.toolId == tid) it.copy(done = true, durationS = dur, ok = ok) else it
-                    })))
+                    }) }
+                    val s = st.chat.streaming
+                    if (s != null && s.tools.any { it.toolId == tid }) {
+                        st.copy(chat = st.chat.copy(streaming = upd(s)))
+                    } else {
+                        // vc100: the card may already live in a committed row (segment cut
+                        // happened between start and complete)
+                        val idx = st.chat.messages.indexOfLast { m -> m.tools.any { it.toolId == tid } }
+                        if (idx < 0) st else {
+                            val msgs = st.chat.messages.toMutableList()
+                            msgs[idx] = upd(msgs[idx])
+                            st.copy(chat = st.chat.copy(messages = msgs))
+                        }
+                    }
                 }
             }
             "message.delta" -> {

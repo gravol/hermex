@@ -239,10 +239,16 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
     // hoisted above the render filter so the "Memory updates" gate can use it.
     // Keyed by the DURABLE long id — session.resume short ids are per-resume and change.
     val effPrefs = st.chatPrefs.withOverrides(st.chatOverrides[chat.longId].orEmpty())
-    val (turnMap, hiddenTurnKeys) = remember(chat.messages) {
+    val (turnMap, hiddenTurnKeys) = remember(chat.messages, chat.streaming != null) {
         val map = HashMap<String, TurnGroup>()
         val hiddenKeys = HashSet<String>()
         val msgs = chat.messages
+        // vc100: mid-turn the official keeps every text segment as its own row (verified
+        // live 2026-12-04: four segment rows + per-call pills while a turn streams) and
+        // only folds once the turn settles (vc81 behavior). So WHILE live, the fold hides
+        // only blank-content (tool-only/thinking-only) round-trips; text-bearing rows stay
+        // visible with their Thought card. Post-settle: unchanged vc81 fold.
+        val live = chat.streaming != null
         var i = 0
         while (i < msgs.size) {
             if (msgs[i].role == "assistant") {
@@ -260,7 +266,9 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
                     val wallSec = if (userTs != null && endTs != null)
                         (endTs - userTs).toInt().coerceAtLeast(0) else null
                     run.forEach { map[it.key] = TurnGroup(anchor, tools, hidden, wallSec) }
-                    run.dropLast(1).forEach { if (it.key != anchor) hiddenKeys += it.key } // anchor stays rendered (it carries the pill)
+                    val hideSet = if (live) run.dropLast(1).filter { it.content.isEmpty() && it.reasoning.isEmpty() }
+                                  else run.dropLast(1)
+                    hideSet.forEach { if (it.key != anchor) hiddenKeys += it.key } // anchor stays rendered (it carries the pill)
                 }
                 i = j
             } else i++
@@ -277,6 +285,11 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
             (m.role != MemoryNotes.ROLE || effPrefs.memoryUpdates) &&
             (
             m.role != "assistant" || m.content.isNotEmpty() || m.streaming ||
+                // vc100: while a turn streams, thought-only segment rows stay visible with
+                // their Thought card (Jeff: thinking must stay on screen as blocks, not one
+                // merged stream). Post-settle they fold away again (vc83: no bare Thought
+                // shells vs official).
+                (m.reasoning.isNotEmpty() && chat.streaming != null) ||
                 (turnMap[m.key]?.let { it.anchor == m.key && it.tools.isNotEmpty() } == true))
     }
     val totalItems = renderedMsgs.size + if (chat.streaming != null) 1 else 0
