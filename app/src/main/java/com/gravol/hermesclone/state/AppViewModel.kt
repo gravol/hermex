@@ -2878,8 +2878,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      *  rules as slashOverlays: survive reopen, die on app kill — not in server history). */
     private val memoryNoteOverlays = HashMap<String, List<ChatMsg>>()
 
-    private fun withSlashOverlay(msgs: List<ChatMsg>, longId: String): List<ChatMsg> =
-        msgs + (slashOverlays[longId] ?: emptyList()) + (memoryNoteOverlays[longId] ?: emptyList())
+    // vc99: merge overlays into the transcript BY TIMESTAMP. They used to be appended
+    // unconditionally, so every resync (turn end, background refetch, reopen) re-pinned old
+    // /reasoning output + memory notes BELOW all newer messages (Jeff 2026-12-03 screenshot:
+    // 18:19 /reasoning rows rendered under an 18:39 reply). Ties keep server-row-first order
+    // (strict <), so a command pill and its output still land after their same-second server row.
+    private fun withSlashOverlay(msgs: List<ChatMsg>, longId: String): List<ChatMsg> {
+        val overlays = ((slashOverlays[longId] ?: emptyList()) + (memoryNoteOverlays[longId] ?: emptyList()))
+            .sortedBy { it.ts ?: Long.MAX_VALUE }  // merge assumes ascending ts; the two lists interleave
+        if (overlays.isEmpty()) return msgs
+        val out = ArrayList<ChatMsg>(msgs.size + overlays.size)
+        var i = 0
+        for (m in msgs) {
+            while (i < overlays.size && (overlays[i].ts ?: Long.MAX_VALUE) < (m.ts ?: Long.MAX_VALUE))
+                out += overlays[i++]
+            out += m
+        }
+        while (i < overlays.size) out += overlays[i++]
+        return out
+    }
 
     /** commands.catalog cache (popup badges + /help). Cleared on disconnect via ws=null. */
     private var slashCatalog: com.gravol.hermesclone.util.SlashCatalog? = null
