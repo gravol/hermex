@@ -109,6 +109,20 @@ class WsClient(
     /** Consume the ack flag (official B @00a9: `if (F) { F=false; misses=0; no send }`). */
     fun takeHeartbeatAck(): Boolean = heartbeatAcked.getAndSet(false)
 
+    /**
+     * Wake-probe addition (resume-liveness PR): NON-DESTRUCTIVE ack timestamp.
+     * The ping loop consumes the boolean flag above via takeHeartbeatAck(); a
+     * resume probe must be able to OBSERVE heartbeat acks without stealing them
+     * from the loop — two consumers on one flag would race and produce false
+     * dead-link verdicts.
+     */
+    @Volatile private var lastHeartbeatAckMs: Long = 0L
+
+    /** True if a heartbeat ack frame arrived at or after [sinceMs]. In-flight acks
+     *  for PRE-probe pings count too — an ack that lands proves the round trip,
+     *  which is exactly what the resume probe measures. */
+    fun heartbeatAckedSince(sinceMs: Long): Boolean = lastHeartbeatAckMs >= sinceMs
+
     /** Fire one heartbeat frame; returns false if the socket is gone. */
     fun sendHeartbeat(): Boolean {
         val w = socket ?: return false
@@ -342,6 +356,7 @@ class WsClient(
                 // method — this is what sets the official Lco6;->F flag (Lco6;->H @0072).
                 if (sid.startsWith("heartbeat-") && el["method"] == null) {
                     heartbeatAcked.set(true)
+                    lastHeartbeatAckMs = System.currentTimeMillis()
                     return
                 }
                 // server → client request, id "srq-<hex>", method = capability name

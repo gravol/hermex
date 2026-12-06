@@ -1509,6 +1509,56 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * Wake-from-background liveness probe (resume-liveness PR).
+     *
+     * Symptom (field, 2026-12-06, v0.5.61 on Pixel 10a): leave the app in the
+     * background for a while, reopen it, and the UI claims connected while every
+     * send hangs — the only fast recovery is force-restart. The gateway's auth
+     * log shows ZERO reconnect attempts across the dead window, then a full
+     * cold-start login on reopen.
+     *
+     * Two holes combine:
+     *  1. Nothing checks the socket when the app returns to the foreground
+     *     (the only ON_RESUME hook refetches messages over REST).
+     *  2. The heartbeat loop needs 3 un-acked 15s ticks (45+s) to declare a dead
+     *     link, and a half-open socket never fires onClosed on its own (see
+     *     WsClient.cancel() KDoc — verified via mid-turn relay kill, 2026-11-27).
+     *
+     * Fix: on resume, settle briefly (network re-attach), force ONE heartbeat,
+     * and allow a short deadline for the ack. No ack → hard cancel(), which
+     * routes through the PROVEN onFailure → onClosed(-1) → scheduleReconnect
+     * path. Time-to-recovery drops from 45-60s to ~6s + reconnect. On a healthy
+     * link the probe costs one extra heartbeat frame and changes nothing else;
+     * it never consumes the ack flag, so it cannot race the ping loop.
+     */
+    private var resumeProbeJob: Job? = null
+
+    fun onAppForegrounded() {
+        if (manualDisconnect) return
+        resumeProbeJob?.cancel()
+        resumeProbeJob = viewModelScope.launch {
+            // 1500ms settle: wifi re-association / tailscale re-handshake after
+            // unlock routinely takes a second; probing into a still-attaching
+            // radio would produce a false zombie verdict.
+            delay(1_500)
+            val w = ws ?: return@launch
+            if (!w.isOpen) return@launch // already closed: onClosed is reconnecting
+            val sentAt = System.currentTimeMillis()
+            runCatching { w.sendHeartbeat() }
+            // 5000ms ack deadline: a live gateway answers gateway.ping in ms;
+            // even a cold DERP-relayed path should fit comfortably.
+            val deadline = sentAt + 5_000
+            while (System.currentTimeMillis() < deadline) {
+                if (!w.isOpen) return@launch // died on its own; onClosed reconnects
+                if (w.heartbeatAckedSince(sentAt)) return@launch // gateway alive
+                delay(500)
+            }
+            android.util.Log.d("HMWATCH", "resume probe: no heartbeat ack within 5000ms — hard-cancelling zombie socket")
+            if (w.isOpen) w.cancel() // forces onFailure → onClosed(-1) → scheduleReconnect
+        }
+    }
+
     private fun teardownWs() {
         pingJob?.cancel(); pingJob = null
         reconnectJob?.cancel(); reconnectJob = null

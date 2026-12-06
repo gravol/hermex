@@ -55,6 +55,20 @@ class MainActivity : ComponentActivity() {
         vm.handleSessionLink(intent.getStringExtra(EXTRA_OPEN_SESSION),
             intent.getStringExtra(EXTRA_OPEN_TITLE))
         setContent {
+            // Wake-from-background liveness probe (resume-liveness PR): the
+            // Activity lifecycle fires ON_RESUME on every foreground return
+            // (unlock, app-switch back) — exactly the moment a backgrounded
+            // zombie socket matters. Same observer pattern as the ChatScreen
+            // refresh hook (repeatOnLifecycle stays avoided per the toolchain
+            // note there; fully-qualified names, no new imports).
+            val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+            androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+                val obs = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                    if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) vm.onAppForegrounded()
+                }
+                lifecycleOwner.lifecycle.addObserver(obs)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+            }
             val st by vm.state.collectAsStateWithLifecycle()
             HermesCloneTheme(prefs = st.clonePrefs) {
                 var showSwitcher by rememberSaveable { mutableStateOf(false) }
