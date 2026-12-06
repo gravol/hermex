@@ -293,7 +293,7 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
                 // shells vs official).
                 (m.reasoning.isNotEmpty() && chat.streaming != null) ||
                 (turnMap[m.key]?.let { it.anchor == m.key && it.tools.isNotEmpty() } == true))
-    }
+    }.distinctBy { it.key }
     val totalItems = renderedMsgs.size + if (chat.streaming != null) 1 else 0
     // Follow-the-stream intent. canScrollForward alone is wrong: the list GROWS before the
     // effect runs, so a freshly appended message reads as "user scrolled away" and freezes

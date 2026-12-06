@@ -2976,7 +2976,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             out += m
         }
         while (i < overlays.size) out += overlays[i++]
-        return out
+        return out.distinctBy { it.key }
     }
 
     /** commands.catalog cache (popup badges + /help). Cleared on disconnect via ws=null. */
