@@ -20,6 +20,22 @@ import com.gravol.hermesclone.state.ClonePrefs
 val LocalAppPalette = staticCompositionLocalOf { resolvePalette(dark = true) }
 private val LocalAppFont = staticCompositionLocalOf { NunitoFamily }
 
+/** vc102: shape/layout knobs for the chat surface (Appearance ▸ Shapes & layout).
+ *  Defaults reproduce the pre-vc102 hardcoded geometry EXACTLY — the knobs are inert
+ *  until the user or the "March to Nous" preset rewrites them. */
+data class ChatShape(
+    val bubbleRadiusDp: Int = 16,
+    val spacingDp: Int = 24,
+    val composerRoomy: Boolean = true,
+    val composerChip: Boolean = true,
+    val stamps: Boolean = true,
+    val headerSub: Boolean = true,
+    val stripPill: Boolean = false,
+    val thoughtRow: Boolean = true,
+    val actionRow: Boolean = true,
+)
+val LocalChatShape = staticCompositionLocalOf { ChatShape() }
+
 // All shared tokens resolve through one immutable palette. Unlike global mutable
 // colors, CompositionLocal also scopes nested/live previews without leaking state.
 val HmBackground: Color @Composable @ReadOnlyComposable get() = Color(LocalAppPalette.current.background)
@@ -95,7 +111,13 @@ fun HermesCloneTheme(prefs: ClonePrefs = ClonePrefs(), content: @Composable () -
             }
         }
     }
-    CompositionLocalProvider(LocalAppPalette provides palette, LocalAppFont provides font, LocalDensity provides density) {
+    CompositionLocalProvider(LocalAppPalette provides palette, LocalAppFont provides font, LocalDensity provides density,
+        LocalChatShape provides ChatShape(
+            bubbleRadiusDp = prefs.shapeBubbleRadius, spacingDp = prefs.shapeSpacing,
+            composerRoomy = prefs.shapeComposerRoomy, composerChip = prefs.shapeComposerChip,
+            stamps = prefs.shapeStamps, headerSub = prefs.shapeHeaderSub,
+            stripPill = prefs.shapeStripPill, thoughtRow = prefs.shapeThoughtRow,
+            actionRow = prefs.shapeActionRow)) {
         val colors = (if (dark) darkColorScheme() else lightColorScheme()).copy(
             primary = HmLiveBlue, onPrimary = HmOnAccent, primaryContainer = HmRowHighlight,
             onPrimaryContainer = HmTextPrimary, secondary = HmPurple, onSecondary = Color(textOn(palette.accent)),

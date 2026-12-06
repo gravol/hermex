@@ -14,8 +14,8 @@ android {
         applicationId = "com.gravol.hermesclone"
         minSdk = 26
         targetSdk = 35
-        versionCode = 101
-        versionName = "0.5.52-watch-quiet"
+        versionCode = 102
+        versionName = "0.5.53-shape-knobs"
     }
 
 

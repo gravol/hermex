@@ -139,6 +139,60 @@ internal fun AppearanceSettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
                     Text("115%", color = HmTextMuted, fontSize = 11.sp)
                 }
             }
+            SubSectionHeader("Shapes & layout")
+            Text("Chat surface geometry — every element is a live knob; open chats update " +
+                "immediately (the preview above mirrors bubble corners). \"March to Nous\" matches the official app.",
+                color = HmTextMuted, fontSize = 12.sp, modifier = Modifier.padding(bottom = 8.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Presets", color = HmTextMuted, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                TextButton(onClick = { vm.marchToNous() }) { Text("March to Nous") }
+                TextButton(onClick = { vm.resetShapes() }) { Text("Defaults") }
+            }
+            SettingCard {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Text("Bubble corners · ${cp.shapeBubbleRadius} dp", color = HmTextPrimary, fontSize = 14.sp)
+                    Slider(value = cp.shapeBubbleRadius.toFloat().coerceIn(8f, 28f),
+                        onValueChange = { vm.setClonePref("shape_bubble_radius", it.toInt()) },
+                        valueRange = 8f..28f, steps = 10,
+                        modifier = Modifier.semantics { contentDescription = "Bubble corner radius" })
+                }
+                SettingDivider()
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Text("Message spacing", color = HmTextPrimary, fontSize = 14.sp)
+                    AppearanceChoices(listOf("Compact", "Cozy", "Relaxed"),
+                        listOf(16, 24, 32).indexOf(cp.shapeSpacing).coerceAtLeast(0)) { i ->
+                        vm.setClonePref("shape_spacing", listOf(16, 24, 32)[i])
+                    }
+                }
+                SettingDivider()
+                listOf(
+                    ShapeToggleRow("Roomy composer", "Off = official single-row composer ([+] field circle)",
+                        "shape_composer_roomy", cp.shapeComposerRoomy),
+                    ShapeToggleRow("Model chip in composer", "Shows the active model name next to the field",
+                        "shape_composer_chip", cp.shapeComposerChip),
+                    ShapeToggleRow("Timestamps on messages", "Date line above the action icons",
+                        "shape_stamps", cp.shapeStamps),
+                    ShapeToggleRow("Header subtitle", "Workspace name under the chat title",
+                        "shape_header_sub", cp.shapeHeaderSub),
+                    ShapeToggleRow("Status strip as pill", "\"Worked for…\" as capsule like official, else plain line",
+                        "shape_strip_pill", cp.shapeStripPill),
+                    ShapeToggleRow("Thought disclosure row", "Expandable reasoning row above replies",
+                        "shape_thought_row", cp.shapeThoughtRow),
+                    ShapeToggleRow("Action icons under bubbles", "Copy / react / branch row",
+                        "shape_action_row", cp.shapeActionRow),
+                ).forEachIndexed { index, (label, sub, key, value) ->
+                    if (index > 0) SettingDivider()
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(label, color = HmTextPrimary, fontSize = 15.sp)
+                            Text(sub, color = HmTextMuted, fontSize = 11.sp)
+                        }
+                        Switch(checked = value, onCheckedChange = { vm.setClonePref(key, it) },
+                            modifier = Modifier.semantics { contentDescription = label })
+                    }
+                }
+            }
             SubSectionHeader("Saved themes")
             Text("Save the complete appearance setup (mode, palettes, accent, backgrounds, typeface, text size). " +
                 "Tap a theme to apply it. Themes stay on this device only.",
@@ -232,6 +286,9 @@ private fun ThemeNameDialog(title: String, initial: String, onDismiss: () -> Uni
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
 }
 
+/** vc102: one switch row in Settings ▸ Look & Feel ▸ Shapes & layout. */
+private data class ShapeToggleRow(val label: String, val sub: String, val key: String, val value: Boolean)
+
 @Composable
 private fun AppearanceChoices(labels: List<String>, selected: Int, onSelect: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(HmSheetSurface)
@@ -255,7 +312,7 @@ private fun ChatThemePreview() {
         Text("Preview · not a conversation", color = HmTextMuted, fontSize = 11.sp)
         Text("Hermex", color = HmTextPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
         Text("Make this space your own.", color = HmTextPrimary, fontSize = 17.sp, lineHeight = 24.sp)
-        Box(Modifier.align(Alignment.End).clip(RoundedCornerShape(20.dp)).background(HmUserBubble)
+        Box(Modifier.align(Alignment.End).clip(RoundedCornerShape(LocalChatShape.current.bubbleRadiusDp.dp)).background(HmUserBubble)
             .padding(horizontal = 16.dp, vertical = 10.dp)) {
             Text("A little more color.", color = HmTextPrimary, fontSize = 17.sp)
         }

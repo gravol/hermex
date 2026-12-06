@@ -115,6 +115,18 @@ data class ClonePrefs(
     val notifShowSource: Boolean = true,
     val notifWorkingAgents: Boolean = true,
     val requireLock: Boolean = false,
+    // vc102: shape/layout knobs (Appearance ▸ Shapes & layout). Defaults reproduce the
+    // pre-vc102 hardcoded look EXACTLY — nothing changes until the user or the
+    // "March to Nous" preset rewrites them. See docs/chat-shapes.md.
+    val shapeBubbleRadius: Int = 16,
+    val shapeSpacing: Int = 24,
+    val shapeComposerRoomy: Boolean = true,
+    val shapeComposerChip: Boolean = true,
+    val shapeStamps: Boolean = true,
+    val shapeHeaderSub: Boolean = true,
+    val shapeStripPill: Boolean = false,
+    val shapeThoughtRow: Boolean = true,
+    val shapeActionRow: Boolean = true,
 )
 
 data class ChatPrefs(
@@ -476,6 +488,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             notifShowSource = p.getBoolean("cp_notif_source", true),
             notifWorkingAgents = p.getBoolean("cp_notif_working", true),
             requireLock = p.getBoolean("cp_require_lock", false),
+            shapeBubbleRadius = p.getInt("cp_shape_bubble_radius", 16),
+            shapeSpacing = p.getInt("cp_shape_spacing", 24),
+            shapeComposerRoomy = p.getBoolean("cp_shape_composer_roomy", true),
+            shapeComposerChip = p.getBoolean("cp_shape_composer_chip", true),
+            shapeStamps = p.getBoolean("cp_shape_stamps", true),
+            shapeHeaderSub = p.getBoolean("cp_shape_header_sub", true),
+            shapeStripPill = p.getBoolean("cp_shape_strip_pill", false),
+            shapeThoughtRow = p.getBoolean("cp_shape_thought_row", true),
+            shapeActionRow = p.getBoolean("cp_shape_action_row", true),
         )) }
     }
 
@@ -512,6 +533,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 "notif_source" -> c.copy(notifShowSource = value as Boolean)
                 "notif_working" -> c.copy(notifWorkingAgents = value as Boolean)
                 "require_lock" -> c.copy(requireLock = value as Boolean)
+                "shape_bubble_radius" -> c.copy(shapeBubbleRadius = value as Int)
+                "shape_spacing" -> c.copy(shapeSpacing = value as Int)
+                "shape_composer_roomy" -> c.copy(shapeComposerRoomy = value as Boolean)
+                "shape_composer_chip" -> c.copy(shapeComposerChip = value as Boolean)
+                "shape_stamps" -> c.copy(shapeStamps = value as Boolean)
+                "shape_header_sub" -> c.copy(shapeHeaderSub = value as Boolean)
+                "shape_strip_pill" -> c.copy(shapeStripPill = value as Boolean)
+                "shape_thought_row" -> c.copy(shapeThoughtRow = value as Boolean)
+                "shape_action_row" -> c.copy(shapeActionRow = value as Boolean)
                 else -> c
             })
         }
@@ -528,6 +558,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         setClonePref(if (dark) "dark_colors" else "light_colors",
             com.gravol.hermesclone.model.encodeThemeOverrides(values))
+    }
+
+    /** vc102 preset: geometry read off the official app's chat (screenshots of
+     *  2026-12-05). One button marches the clone to the official look; the individual
+     *  Shapes & layout knobs stay free to deviate afterwards. */
+    fun marchToNous() {
+        setClonePref("shape_bubble_radius", 20)
+        setClonePref("shape_spacing", 16)
+        setClonePref("shape_composer_roomy", false)
+        setClonePref("shape_composer_chip", false)
+        setClonePref("shape_stamps", false)
+        setClonePref("shape_header_sub", false)
+        setClonePref("shape_strip_pill", true)
+        setClonePref("shape_thought_row", false)
+        setClonePref("shape_action_row", true)
+        setClonePref("typeface", 3) // Mono — official body text is monospace
+    }
+
+    /** vc102: restore the pre-knob hardcoded geometry (knobs go inert again). */
+    fun resetShapes() {
+        setClonePref("shape_bubble_radius", 16)
+        setClonePref("shape_spacing", 24)
+        setClonePref("shape_composer_roomy", true)
+        setClonePref("shape_composer_chip", true)
+        setClonePref("shape_stamps", true)
+        setClonePref("shape_header_sub", true)
+        setClonePref("shape_strip_pill", false)
+        setClonePref("shape_thought_row", true)
+        setClonePref("shape_action_row", true)
     }
 
     fun resetAppearance(officialDark: Boolean = false) {

@@ -527,7 +527,7 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
                     )
                     // vc80 "Workspace location": actual folder (ON) / actual project (OFF,
                     // only when one exists) under the agent's name. Nothing when unknown.
-                    workspaceSub?.let {
+                    if (LocalChatShape.current.headerSub) workspaceSub?.let {
                         Text(it, fontSize = 12.sp, color = HmTextMuted, maxLines = 1,
                             overflow = TextOverflow.Ellipsis)
                     }
@@ -706,7 +706,7 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(
                         start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(LocalChatShape.current.spacingDp.dp),
                 ) {
                     items(renderedMsgs, key = { it.key }) { msg ->
                         val turn = turnMap[msg.key]
@@ -1709,11 +1709,11 @@ private fun MessageRow(
             Row(horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.padding(top = 2.dp)) {
-                if (showActions) {
+                if (showActions && LocalChatShape.current.actionRow) {
                     MsgAction("Copy", Icons.Filled.ContentCopy, onCopy)
                     MsgAction("Edit", Icons.Filled.Edit, onEdit)
                 }
-                msg.ts?.let {
+                if (LocalChatShape.current.stamps) msg.ts?.let {
                     Text(userStamp(it), color = HmTextMuted, fontSize = 11.sp,
                         modifier = Modifier.padding(start = 2.dp))
                 }
@@ -1725,7 +1725,7 @@ private fun MessageRow(
     Column(Modifier.fillMaxWidth()) {
         // vc49: thoughts render inline under a collapsible "Thought" heading (gray),
         // not a separate card (shot official49-chat-scroll2.png). Default collapsed.
-        if (showThinking && msg.reasoning.isNotBlank() && turnHidden.isEmpty() && (msg.content.isNotEmpty() || msg.streaming)) {
+        if (showThinking && LocalChatShape.current.thoughtRow && msg.reasoning.isNotBlank() && turnHidden.isEmpty() && (msg.content.isNotEmpty() || msg.streaming)) {
             // Official behavior (Jeff 2026-11-27): while streaming, the thought is OPEN by
             // default, capped to ~4 lines, and auto-scrolls internally as reasoning arrives;
             // tap ANYWHERE on the card to collapse; auto-collapses when the turn completes.
@@ -1796,7 +1796,7 @@ private fun MessageRow(
                 // Official palette → theme-aware HmSheetSurface.card token).
                 Column(
                     Modifier.fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(LocalChatShape.current.bubbleRadiusDp.dp))
                         .background(HmSheetSurface)
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                 ) { body() }
@@ -1845,18 +1845,23 @@ private fun MessageRow(
             }
         }
         if (msg.reactions.isNotEmpty()) ReactionChips(msg.reactions.map { it.emoji })
-        if (showActions && !msg.streaming) {
+        if (((showActions && LocalChatShape.current.actionRow) ||
+                    (LocalChatShape.current.stamps && msg.ts != null)) && !msg.streaming) {
             // vc49 assistant action row: date + Copy / React / Branch in new chat
             // (+ Regenerate on the last assistant message). Accessibility labels are
-            // exactly these strings (verified on official 2026-11-26).
+            // exactly these strings (verified on official 2026-11-26). vc102: the
+            // stamp and the icons gate INDEPENDENTLY (Shapes & layout knobs).
             Row(verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.padding(top = 2.dp)) {
-                Text(msg.ts?.let { userStamp(it) } ?: "", color = HmTextMuted, fontSize = 11.sp,
-                    modifier = Modifier.padding(end = 6.dp))
-                MsgAction("Copy", Icons.Filled.ContentCopy, onCopy)
-                MsgAction("React", Icons.Filled.EmojiEmotions, onReact)
-                MsgAction("Branch in new chat", Icons.Filled.CallSplit, onBranch)
-                if (showRegenerate) MsgAction("Regenerate", Icons.Filled.Refresh, onRegenerate)
+                if (LocalChatShape.current.stamps)
+                    Text(msg.ts?.let { userStamp(it) } ?: "", color = HmTextMuted, fontSize = 11.sp,
+                        modifier = Modifier.padding(end = 6.dp))
+                if (showActions && LocalChatShape.current.actionRow) {
+                    MsgAction("Copy", Icons.Filled.ContentCopy, onCopy)
+                    MsgAction("React", Icons.Filled.EmojiEmotions, onReact)
+                    MsgAction("Branch in new chat", Icons.Filled.CallSplit, onBranch)
+                    if (showRegenerate) MsgAction("Regenerate", Icons.Filled.Refresh, onRegenerate)
+                }
             }
         }
     }
@@ -1919,19 +1924,30 @@ private fun TurnPill(tools: List<ToolCard>, key: String, defaultExpanded: Boolea
         }
         val n = hiddenMsgs.size
         val label = "Worked for ${dur ?: "…"} · $n ${if (n == 1) "message" else "messages"}"
+        // vc102 strip-style knob: the official app's CURRENT fold row is a capsule pill
+        // (HmTurnPill bg, rounded ends); the vc81 plain muted row + divider stays as the
+        // alternate. Default (false) = vc81 look; preset "March to Nous" flips it.
+        val pill = LocalChatShape.current.stripPill
         Column(modifier.fillMaxWidth()) {
             Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
-                    .clickable { expanded = !expanded }
-                    .padding(vertical = 6.dp),
+                Modifier.fillMaxWidth()
+                    .then(if (pill) Modifier
+                        .clip(RoundedCornerShape(50)).background(HmTurnPill)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                    else Modifier
+                        .clip(RoundedCornerShape(8.dp)).padding(vertical = 6.dp))
+                    .clickable { expanded = !expanded },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(label, color = HmTextMuted, fontSize = 13.sp)
                 Spacer(Modifier.width(6.dp))
-                Icon(if (expanded) Icons.Outlined.ExpandMore else Icons.Outlined.ArrowForwardIos,
+                // vc102: official's collapsed pill chevron points DOWN (⌄ = ExpandMore);
+                // the plain vc81 row keeps its › / ⌄ pair. (Outlined ExpandLess isn't in
+                // this project's icons artifact, and ⌄ is what we need anyway.)
+                Icon(if (pill || expanded) Icons.Outlined.ExpandMore else Icons.Outlined.ArrowForwardIos,
                     contentDescription = null, tint = HmTextMuted, modifier = Modifier.size(12.dp))
             }
-            HorizontalDivider(color = HmBorder.copy(alpha = 0.35f), thickness = 1.dp)
+            if (!pill) HorizontalDivider(color = HmBorder.copy(alpha = 0.35f), thickness = 1.dp)
             AnimatedVisibility(visible = expanded) {
                 Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
                     hiddenMsgs.forEach { SelectionContainer { MdText(it.content, onUrl, onUrlLong) } }
@@ -2544,94 +2560,104 @@ private fun ChatComposer(
         Row(verticalAlignment = Alignment.CenterVertically) {
             // vc65 (Jeff): circles live INSIDE the bubble — cleaner look — but with
             // real inner padding + gaps so they no longer hug the edges (vc63 complaint).
+            // vc102 shape knobs: compact = the official single-row composer
+            // ([+] · field · circle inline); roomy (default) = vc65 stacked text area
+            // over the controls row. Pieces are local composables so both layouts
+            // share one implementation — no duplicated circles/field to drift apart.
+            val compact = !LocalChatShape.current.composerRoomy
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(28.dp))
                     .background(HmSurface)
-                    .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 12.dp),
+                    .padding(start = 12.dp, end = 12.dp, top = 4.dp,
+                        bottom = if (compact) 4.dp else 12.dp),
             ) {
-            androidx.compose.runtime.key(running) {
-            OutlinedTextField(
-                    value = text,
-                    onValueChange = { text = it },
-                    placeholder = {
-                        Text(when {
-                            chatUi.dictationPhase == DictationPhase.RECORDING ->
-                                "Listening… ${chatUi.dictationSeconds}s"
-                            chatUi.dictationPhase == DictationPhase.TRANSCRIBING -> "Transcribing…"
-                            running -> "Queue a message..."
-                            else -> "Message $agentName…"
-                        },
-                            color = HmTextMuted, fontSize = 15.sp)
-                    },
-                    // official queues via the keyboard's send action while a turn runs
-                    // (the in-pill button is the stop square, so Enter is the queue key).
-                    // NOTE: this compose version's KeyboardOptions factory takes positional
-                    // (capitalization, autoCorrect, ...); named imeOptions only resolves positionally.
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                        capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Sentences,
-                        autoCorrect = true,
-                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Text,
-                        imeAction = if (running)
-                            androidx.compose.ui.text.input.ImeAction.Send
-                        else androidx.compose.ui.text.input.ImeAction.Default,
-                    ),
-                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(
-                        onSend = { submitCurrent() },
-                    ),
-                    singleLine = running,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 140.dp)
-                        .focusRequester(composerFocus)
-                        .onFocusEvent { composerHadFocus = it.isFocused },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Color.Transparent,
-                        unfocusedBorderColor = Color.Transparent,
-                        focusedContainerColor = Color.Transparent,
-                        unfocusedContainerColor = Color.Transparent,
-                        cursorColor = HmPurple,
-                        focusedTextColor = HmTextPrimary,
-                        unfocusedTextColor = HmTextPrimary,
-                    ),
-                    shape = RoundedCornerShape(22.dp),
-                    maxLines = 5,
-                )
-            }
-                // vc65 action row inside the bubble: [+] · model chip · mic/send/stop
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(HmAccentCircle.copy(alpha = 0.55f))
-                        .clickable { onAttachMenu(!attachMenu) }, // vc52
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Outlined.Add, contentDescription = "Add attachment",
-                        tint = HmTextPrimary, modifier = Modifier.size(20.dp))
-                }
-                Spacer(Modifier.width(6.dp))
-                if (modelName.isNotBlank()) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable { onModelClick() }
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        // official shows the provider glyph; clone approximates with a
-                        // purple sparkle (no provider icon assets ported)
-                        Icon(Icons.Outlined.AutoAwesome, contentDescription = null,
-                            tint = HmPurple, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(modelName, color = HmTextMuted, fontSize = 13.sp,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false))
+                @Composable fun fieldComp(mod: Modifier) {
+                    androidx.compose.runtime.key(running) {
+                        OutlinedTextField(
+                            value = text,
+                            onValueChange = { text = it },
+                            placeholder = {
+                                Text(when {
+                                    chatUi.dictationPhase == DictationPhase.RECORDING ->
+                                        "Listening… ${chatUi.dictationSeconds}s"
+                                    chatUi.dictationPhase == DictationPhase.TRANSCRIBING -> "Transcribing…"
+                                    running -> "Queue a message..."
+                                    else -> "Message $agentName…"
+                                },
+                                    color = HmTextMuted, fontSize = 15.sp)
+                            },
+                            // official queues via the keyboard's send action while a turn runs
+                            // (the in-pill button is the stop square, so Enter is the queue key).
+                            // NOTE: this compose version's KeyboardOptions factory takes positional
+                            // (capitalization, autoCorrect, ...); named imeOptions only resolves positionally.
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Sentences,
+                                autoCorrect = true,
+                                keyboardType = androidx.compose.ui.text.input.KeyboardType.Text,
+                                imeAction = if (running)
+                                    androidx.compose.ui.text.input.ImeAction.Send
+                                else androidx.compose.ui.text.input.ImeAction.Default,
+                            ),
+                            keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                                onSend = { submitCurrent() },
+                            ),
+                            singleLine = running,
+                            modifier = mod
+                                .heightIn(max = if (compact) 48.dp else 140.dp)
+                                .focusRequester(composerFocus)
+                                .onFocusEvent { composerHadFocus = it.isFocused },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = Color.Transparent,
+                                unfocusedBorderColor = Color.Transparent,
+                                focusedContainerColor = Color.Transparent,
+                                unfocusedContainerColor = Color.Transparent,
+                                cursorColor = HmPurple,
+                                focusedTextColor = HmTextPrimary,
+                                unfocusedTextColor = HmTextPrimary,
+                            ),
+                            shape = RoundedCornerShape(22.dp),
+                            maxLines = if (compact) 1 else 5,
+                        )
                     }
                 }
-                Spacer(Modifier.weight(1f))
+                // vc65 action row inside the bubble: [+] · model chip · mic/send/stop
+                @Composable fun attachComp() {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(HmAccentCircle.copy(alpha = 0.55f))
+                            .clickable { onAttachMenu(!attachMenu) }, // vc52
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Outlined.Add, contentDescription = "Add attachment",
+                            tint = HmTextPrimary, modifier = Modifier.size(20.dp))
+                    }
+                }
+                @Composable fun chipComp() {
+                    // vc102: the model chip is a knob (official composer is single-line)
+                    if (LocalChatShape.current.composerChip && modelName.isNotBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { onModelClick() }
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            // official shows the provider glyph; clone approximates with a
+                            // purple sparkle (no provider icon assets ported)
+                            Icon(Icons.Outlined.AutoAwesome, contentDescription = null,
+                                tint = HmPurple, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(modelName, color = HmTextMuted, fontSize = 13.sp,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false))
+                        }
+                    }
+                }
+                @Composable fun rightComp() {
                 if (running) {
                     // vc49: mic becomes the stop square — #402B43 circle + cream square
                     Box(
@@ -2705,8 +2731,28 @@ private fun ChatComposer(
                         }
                     }
                 }
-                } // vc65 action row
-            } // vc65 bubble column
+                } // rightComp (stop / send / dictation circle)
+                if (compact) {
+                    // vc102 compact: official single-row composer — [+] field circle inline
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        attachComp()
+                        Spacer(Modifier.width(6.dp))
+                        fieldComp(Modifier.weight(1f))
+                        chipComp()
+                        rightComp()
+                    }
+                } else {
+                    // vc65 roomy (default): text area stacked over the controls row
+                    fieldComp(Modifier.fillMaxWidth())
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        attachComp()
+                        Spacer(Modifier.width(6.dp))
+                        chipComp()
+                        Spacer(Modifier.weight(1f))
+                        rightComp()
+                    }
+                }
+            } // vc102 bubble column (roomy stacked / compact single-row)
         }
     }
 }
