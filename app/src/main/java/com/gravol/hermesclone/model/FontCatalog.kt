@@ -40,6 +40,15 @@ val fontCatalog: List<FontSpec> = listOf(
     FontSpec(17, "IBM Plex Mono", FontCategory.Mono),
     FontSpec(18, "Fira Code", FontCategory.Mono),
     FontSpec(19, "JetBrainsMono Nerd Font", FontCategory.Mono), // Omarchy default
+    FontSpec(20, "DejaVu Sans", FontCategory.Sans),
+    FontSpec(21, "DejaVu Serif", FontCategory.Serif),
+    FontSpec(22, "DejaVu Sans Mono", FontCategory.Mono),
+    FontSpec(23, "Liberation Sans", FontCategory.Sans),
+    FontSpec(24, "Liberation Serif", FontCategory.Serif),
+    FontSpec(25, "Liberation Mono", FontCategory.Mono),
+    FontSpec(26, "FreeSans", FontCategory.Sans),
+    FontSpec(27, "FreeSerif", FontCategory.Serif),
+    FontSpec(28, "FreeMono", FontCategory.Mono),
 )
 
 /** IDs 1-3 are Android aliases; ID 0 is the bundled Nunito ("Rounded", pre-vc82);

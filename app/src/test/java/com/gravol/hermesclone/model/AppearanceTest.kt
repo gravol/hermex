@@ -69,8 +69,8 @@ class AppearanceTest {
     }
     @Test fun textScaleDefaultBoundsAndCorruption() {
         assertEquals(1f, appearanceScale(0.5f), 0.001f)
-        assertEquals(0.85f, appearanceScale(-2f), 0.001f)
-        assertEquals(1.15f, appearanceScale(4f), 0.001f)
+        assertEquals(0.70f, appearanceScale(-2f), 0.001f)
+        assertEquals(1.30f, appearanceScale(4f), 0.001f)
         assertEquals(1f, appearanceScale(Float.NaN), 0.001f)
     }
     @Test fun contrastAndForegroundSelection() {

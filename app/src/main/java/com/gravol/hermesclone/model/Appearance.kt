@@ -62,7 +62,8 @@ fun encodeThemeOverrides(values: Map<String, String>): String = buildJsonObject 
 fun isDarkAppearance(mode: Int, systemDark: Boolean): Boolean = when (mode) {
     1 -> false; 2 -> true; else -> systemDark
 }
-fun appearanceScale(value: Float): Float = 0.85f + 0.3f * (if (value.isFinite()) value.coerceIn(0f, 1f) else 0.5f)
+fun appearanceScale(value: Float): Float =
+    1.0f + ((if (value.isFinite()) value else 0.5f).coerceIn(0f, 1f) - 0.5f) * 0.6f
 
 fun resolvePalette(dark: Boolean, accentIndex: Int = 0, backgroundIndex: Int = 0, overrides: String = ""): AppPalette {
     val normalizedAccent = accentIndex.takeIf { it in appearanceAccents.indices } ?: 0

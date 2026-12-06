@@ -43,6 +43,15 @@ private val AppFontFamilies: Map<Int, FontFamily> = mapOf(
     17 to static2(R.font.ibmplexmono_regular, R.font.ibmplexmono_bold),
     18 to variable(R.font.firacode_var),
     19 to static2(R.font.jetbrainsmononerd_regular, R.font.jetbrainsmononerd_bold),
+    20 to static2(R.font.dejavusans_regular, R.font.dejavusans_bold),
+    21 to static2(R.font.dejavuserif_regular, R.font.dejavuserif_bold),
+    22 to static2(R.font.dejavusansmono_regular, R.font.dejavusansmono_bold),
+    23 to static2(R.font.liberationsans_regular, R.font.liberationsans_bold),
+    24 to static2(R.font.liberationserif_regular, R.font.liberationserif_bold),
+    25 to static2(R.font.liberationmono_regular, R.font.liberationmono_bold),
+    26 to static2(R.font.freesans_regular, R.font.freesans_bold),
+    27 to static2(R.font.freeserif_regular, R.font.freeserif_bold),
+    28 to static2(R.font.freemono_regular, R.font.freemono_bold),
 )
 
 @OptIn(ExperimentalTextApi::class)

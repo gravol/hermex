@@ -134,9 +134,9 @@ internal fun AppearanceSettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
                     onValueChange = { vm.setClonePref("text_size", it) }, steps = 5,
                     modifier = Modifier.padding(horizontal = 16.dp).semantics { contentDescription = "App text size" })
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("85%", color = HmTextMuted, fontSize = 11.sp)
+                    Text("70%", color = HmTextMuted, fontSize = 11.sp)
                     TextButton(onClick = { vm.setClonePref("text_size", 0.5f) }) { Text("100%") }
-                    Text("115%", color = HmTextMuted, fontSize = 11.sp)
+                    Text("130%", color = HmTextMuted, fontSize = 11.sp)
                 }
             }
             SubSectionHeader("Shapes & layout")
