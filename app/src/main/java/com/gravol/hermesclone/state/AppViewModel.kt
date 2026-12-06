@@ -102,7 +102,7 @@ data class ClonePrefs(
     val typeface: Int = 0,
     val darkColors: String = "",
     val lightColors: String = "",
-    val chatStyle: Int = 0,
+    val chatStyle: Int = 1,
     val dismissKb: Boolean = false,
     val workspaceLoc: Boolean = true,
     val streamReplies: Boolean = true,
@@ -115,17 +115,18 @@ data class ClonePrefs(
     val notifShowSource: Boolean = true,
     val notifWorkingAgents: Boolean = true,
     val requireLock: Boolean = false,
-    // vc102: shape/layout knobs (Appearance ▸ Shapes & layout). Defaults reproduce the
-    // pre-vc102 hardcoded look EXACTLY — nothing changes until the user or the
-    // "March to Nous" preset rewrites them. See docs/chat-shapes.md.
-    val shapeBubbleRadius: Int = 16,
-    val shapeSpacing: Int = 24,
-    val shapeComposerRoomy: Boolean = true,
-    val shapeComposerChip: Boolean = true,
-    val shapeStamps: Boolean = true,
-    val shapeHeaderSub: Boolean = true,
-    val shapeStripPill: Boolean = false,
-    val shapeThoughtRow: Boolean = true,
+    // vc103: the clean official (Nous) chat layout is now the DEFAULT — assistant body in
+    // a subtle card, no timestamps/subtitle/thought row, single-row composer, pill status
+    // strip. Knobs remain for later dialing; "March to Nous" only adds the mono typeface.
+    // See docs/chat-shapes.md.
+    val shapeBubbleRadius: Int = 20,
+    val shapeSpacing: Int = 16,
+    val shapeComposerRoomy: Boolean = false,
+    val shapeComposerChip: Boolean = false,
+    val shapeStamps: Boolean = false,
+    val shapeHeaderSub: Boolean = false,
+    val shapeStripPill: Boolean = true,
+    val shapeThoughtRow: Boolean = false,
     val shapeActionRow: Boolean = true,
 )
 
@@ -475,7 +476,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             typeface = p.getInt("cp_typeface", 0),
             darkColors = p.getString("cp_dark_colors", "") ?: "",
             lightColors = p.getString("cp_light_colors", "") ?: "",
-            chatStyle = p.getInt("cp_chat_style", 0),
+            chatStyle = p.getInt("cp_chat_style", 1),
             dismissKb = p.getBoolean("cp_dismiss_kb", false),
             workspaceLoc = p.getBoolean("cp_workspace_loc", true),
             streamReplies = p.getBoolean("cp_stream_replies", true),
@@ -488,14 +489,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             notifShowSource = p.getBoolean("cp_notif_source", true),
             notifWorkingAgents = p.getBoolean("cp_notif_working", true),
             requireLock = p.getBoolean("cp_require_lock", false),
-            shapeBubbleRadius = p.getInt("cp_shape_bubble_radius", 16),
-            shapeSpacing = p.getInt("cp_shape_spacing", 24),
-            shapeComposerRoomy = p.getBoolean("cp_shape_composer_roomy", true),
-            shapeComposerChip = p.getBoolean("cp_shape_composer_chip", true),
-            shapeStamps = p.getBoolean("cp_shape_stamps", true),
-            shapeHeaderSub = p.getBoolean("cp_shape_header_sub", true),
-            shapeStripPill = p.getBoolean("cp_shape_strip_pill", false),
-            shapeThoughtRow = p.getBoolean("cp_shape_thought_row", true),
+            shapeBubbleRadius = p.getInt("cp_shape_bubble_radius", 20),
+            shapeSpacing = p.getInt("cp_shape_spacing", 16),
+            shapeComposerRoomy = p.getBoolean("cp_shape_composer_roomy", false),
+            shapeComposerChip = p.getBoolean("cp_shape_composer_chip", false),
+            shapeStamps = p.getBoolean("cp_shape_stamps", false),
+            shapeHeaderSub = p.getBoolean("cp_shape_header_sub", false),
+            shapeStripPill = p.getBoolean("cp_shape_strip_pill", true),
+            shapeThoughtRow = p.getBoolean("cp_shape_thought_row", false),
             shapeActionRow = p.getBoolean("cp_shape_action_row", true),
         )) }
     }
@@ -573,20 +574,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         setClonePref("shape_strip_pill", true)
         setClonePref("shape_thought_row", false)
         setClonePref("shape_action_row", true)
+        setClonePref("chat_style", 1) // official renders assistant body in a chat card
         setClonePref("typeface", 3) // Mono — official body text is monospace
     }
 
-    /** vc102: restore the pre-knob hardcoded geometry (knobs go inert again). */
+    /** vc103: restore the clean official (Nous) default layout. */
     fun resetShapes() {
-        setClonePref("shape_bubble_radius", 16)
-        setClonePref("shape_spacing", 24)
-        setClonePref("shape_composer_roomy", true)
-        setClonePref("shape_composer_chip", true)
-        setClonePref("shape_stamps", true)
-        setClonePref("shape_header_sub", true)
-        setClonePref("shape_strip_pill", false)
-        setClonePref("shape_thought_row", true)
+        setClonePref("shape_bubble_radius", 20)
+        setClonePref("shape_spacing", 16)
+        setClonePref("shape_composer_roomy", false)
+        setClonePref("shape_composer_chip", false)
+        setClonePref("shape_stamps", false)
+        setClonePref("shape_header_sub", false)
+        setClonePref("shape_strip_pill", true)
+        setClonePref("shape_thought_row", false)
         setClonePref("shape_action_row", true)
+        setClonePref("chat_style", 1)
     }
 
     fun resetAppearance(officialDark: Boolean = false) {

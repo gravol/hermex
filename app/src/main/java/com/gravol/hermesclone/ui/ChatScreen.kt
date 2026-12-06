@@ -1798,7 +1798,7 @@ private fun MessageRow(
                     Modifier.fillMaxWidth()
                         .clip(RoundedCornerShape(LocalChatShape.current.bubbleRadiusDp.dp))
                         .background(HmSheetSurface)
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                 ) { body() }
             } else body()
         }

@@ -14,8 +14,8 @@ android {
         applicationId = "com.gravol.hermesclone"
         minSdk = 26
         targetSdk = 35
-        versionCode = 102
-        versionName = "0.5.53-shape-knobs"
+        versionCode = 103
+        versionName = "0.5.54-clean-layout"
     }
 
 

@@ -24,14 +24,14 @@ private val LocalAppFont = staticCompositionLocalOf { NunitoFamily }
  *  Defaults reproduce the pre-vc102 hardcoded geometry EXACTLY — the knobs are inert
  *  until the user or the "March to Nous" preset rewrites them. */
 data class ChatShape(
-    val bubbleRadiusDp: Int = 16,
-    val spacingDp: Int = 24,
-    val composerRoomy: Boolean = true,
-    val composerChip: Boolean = true,
-    val stamps: Boolean = true,
-    val headerSub: Boolean = true,
-    val stripPill: Boolean = false,
-    val thoughtRow: Boolean = true,
+    val bubbleRadiusDp: Int = 20,
+    val spacingDp: Int = 16,
+    val composerRoomy: Boolean = false,
+    val composerChip: Boolean = false,
+    val stamps: Boolean = false,
+    val headerSub: Boolean = false,
+    val stripPill: Boolean = true,
+    val thoughtRow: Boolean = false,
     val actionRow: Boolean = true,
 )
 val LocalChatShape = staticCompositionLocalOf { ChatShape() }

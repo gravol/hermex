@@ -1,9 +1,27 @@
-# Chat shapes & layout knobs (vc102)
+# Chat shapes & layout knobs (vc102, clean-by-default vc103)
 
-Every hardcoded geometry in the chat surface became a pref-backed knob so the clone can be
-dialed to any target — including a one-button march to the official app's look. Surface:
-Settings ▸ Look & Feel ▸ **Shapes & layout**. Defaults reproduce the pre-vc102 hardcoded
-geometry exactly, so the knobs are inert until changed.
+The clean official (Nous) chat layout is now the **default**: assistant body in a subtle
+card, no timestamps / header subtitle / thought row, single-row composer, capsule status
+strip. The knobs below remain for later dialing; "March to Nous" only adds the mono
+typeface. Surface: Settings ▸ Look & Feel ▸ **Shapes & layout**. See docs/chat-shapes.md
+history for the vc102 knob mechanics.
+
+## Defaults (vc103 = clean official layout)
+
+| Knob | Default |
+|---|---|
+| `shape_bubble_radius` | 20 |
+| `shape_spacing` | 16 (Compact) |
+| `shape_composer_roomy` | false (single row) |
+| `shape_composer_chip` | false |
+| `shape_stamps` | false |
+| `shape_header_sub` | false |
+| `shape_strip_pill` | true |
+| `shape_thought_row` | false |
+| `shape_action_row` | true |
+| `chat_style` | 1 (assistant card) |
+
+## vc102 knob mechanics (unchanged)
 
 ## Knobs (pref key → effect)
 
