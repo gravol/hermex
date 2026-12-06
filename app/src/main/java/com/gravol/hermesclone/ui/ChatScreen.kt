@@ -1723,6 +1723,9 @@ private fun MessageRow(
         }
         return
     }
+    // vc109: never render a bare stamp — an assistant row with no body (blank content,
+    // no tools, not streaming) has nothing to show; the official folds these away.
+    if (!msg.streaming && msg.content.isBlank() && turnTools.isEmpty()) return
     // assistant
     Column(Modifier.fillMaxWidth()) {
         // vc49: thoughts render inline under a collapsible "Thought" heading (gray),
