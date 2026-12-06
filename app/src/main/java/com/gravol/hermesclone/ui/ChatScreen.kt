@@ -2609,7 +2609,7 @@ private fun ChatComposer(
                             ),
                             singleLine = running,
                             modifier = mod
-                                .heightIn(max = if (compact) 48.dp else 140.dp)
+                                .heightIn(max = if (compact) 110.dp else 140.dp)
                                 .focusRequester(composerFocus)
                                 .onFocusEvent { composerHadFocus = it.isFocused },
                             colors = OutlinedTextFieldDefaults.colors(
@@ -2622,7 +2622,7 @@ private fun ChatComposer(
                                 unfocusedTextColor = HmTextPrimary,
                             ),
                             shape = RoundedCornerShape(22.dp),
-                            maxLines = if (compact) 1 else 5,
+                            maxLines = if (compact) 3 else 5,
                         )
                     }
                 }
