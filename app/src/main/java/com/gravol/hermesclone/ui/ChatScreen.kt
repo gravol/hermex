@@ -2571,7 +2571,10 @@ private fun ChatComposer(
             // ([+] · field · circle inline); roomy (default) = vc65 stacked text area
             // over the controls row. Pieces are local composables so both layouts
             // share one implementation — no duplicated circles/field to drift apart.
-            val compact = !LocalChatShape.current.composerRoomy
+            // vc111: always the Nous stacked composer (field on top, controls row below
+            // with [+] + chip left, mic/send right). The single-row compact layout is
+            // retired — it put the chip inline beside the text, which is not the Nous look.
+            val compact = false
             Column(
                 modifier = Modifier
                     .weight(1f)
