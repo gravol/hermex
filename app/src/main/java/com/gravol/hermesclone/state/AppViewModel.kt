@@ -17,6 +17,7 @@ import com.gravol.hermesclone.model.ExecTask
 import com.gravol.hermesclone.model.ExecutionSnapshot
 import com.gravol.hermesclone.model.ClarifyQ
 import com.gravol.hermesclone.model.ModelProviderRow
+import com.gravol.hermesclone.model.WatchedChat
 import com.gravol.hermesclone.model.ModelSheetState
 import com.gravol.hermesclone.model.ModelCaps
 import com.gravol.hermesclone.model.SessionLevers
@@ -778,59 +779,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * vc94: PRESENCE heartbeat — the direct "I'm looking at this chat" signal.
+     * vc101: watched-chat guard for ntfy turn cards — client-side, no server verb.
      *
-     * The server-side push watcher (hermes-ops turnwatch) used to GUESS whether
-     * the user was watching from turn-lease timing, and every window heuristic
-     * leaked (the gateway releases the lease before the final message row lands).
-     * Now the app states it: while a chat is on screen and the app is in the
-     * foreground, ping `session.presence` every 15s; the gateway's row expires
-     * 45s after the last ping, so closing the app or leaving the chat resumes
-     * pushes within a minute with no close-frame and no cleanup.
-     * Design + reversal: docs/PRESENCE_WATCHING_SYSTEM.md.
+     * REPLACES the vc93/vc94 `session.presence` heartbeat: that verb was never
+     * registered on the gateway (the real RPC is `client.activity`; every ping
+     * answered -32601 into runCatching), and turnwatch's presence.db had no writer.
+     * The guard now lives entirely in-app: [WatchedChat] holds the on-screen session
+     * id + the foreground flag, and NtfyNotifications.post() posts the card SILENTLY
+     * when it matches (same notification id, Reply action kept — never a skip).
+     * Design: docs/ntfy-delivery.md (Quiet-while-watching); old plan + reversal:
+     * docs/PRESENCE_WATCHING_SYSTEM.md.
      */
-    private var presenceJob: Job? = null
-    private var appForeground = true
-
-    companion object {
-        /** Ping cadence: covers 3 intervals of slack vs the gateway's 45s row TTL. */
-        private const val PRESENCE_HEARTBEAT_SEC = 15
-    }
-
-    private fun restartPresenceLoop() {
-        presenceJob?.cancel()
-        presenceJob = viewModelScope.launch {
-            while (true) {
-                val chat = _state.value.chat
-                val w = ws
-                if (appForeground && chat.open && chat.longId.isNotEmpty() && w != null) {
-                    runCatching {
-                        w.rpc("session.presence", kotlinx.serialization.json.JsonObject(
-                            mapOf("session_id" to kotlinx.serialization.json.JsonPrimitive(chat.longId))))
-                    }
-                }
-                kotlinx.coroutines.delay(PRESENCE_HEARTBEAT_SEC * 1000L)
-            }
-        }
-    }
-
-    private fun bindPresenceLifecycle() {
+    private fun bindWatchedChatLifecycle() {
         androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.addObserver(
             object : androidx.lifecycle.DefaultLifecycleObserver {
                 override fun onResume(owner: androidx.lifecycle.LifecycleOwner) {
-                    appForeground = true
-                    restartPresenceLoop()
+                    WatchedChat.appForeground = true
                 }
                 override fun onPause(owner: androidx.lifecycle.LifecycleOwner) {
-                    appForeground = false
-                    // No final frame: the row self-expires. Saves a write on every background.
+                    WatchedChat.appForeground = false
+                    // No close frame needed: the guard is read live at post time.
                 }
             })
     }
 
     init {
-        // vc94: presence heartbeat (watched-chat push suppression) — see docs/PRESENCE_WATCHING_SYSTEM.md
-        bindPresenceLifecycle()
+        // vc101: watched-chat guard (quiet ntfy cards for the on-screen chat) — docs/ntfy-delivery.md
+        bindWatchedChatLifecycle()
         // vc91: restore "read replies" pref
         runCatching {
             val sp = appContext.getSharedPreferences("hermex_clone", android.content.Context.MODE_PRIVATE)
@@ -2070,6 +2045,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     if (row.profile.isNotBlank()) put("profile", row.profile)
                 })
             }.onSuccess {
+                // vc101: deleting the on-screen chat ends the watched claim — mirror
+                // the SAME condition the state update below uses to close the chat,
+                // and clear whatever long id we were claiming (onChatClose no-ops
+                // unless the claim matches, so a different chat is never wiped).
+                val ch = _state.value.chat
+                if (ch.open && (ch.longId == row.id || ch.shortId in row.idCandidates))
+                    WatchedChat.onChatClose(ch.longId)
                 _state.update { st ->
                     val g = st.groups[row.profile]
                     st.copy(
@@ -2768,7 +2750,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 queued = restoreQueue(row.id),
             ))
         }
-        restartPresenceLoop() // vc94: presence follows the chat immediately, not 15s later
+        WatchedChat.onChatOpen(row.id) // vc101: this chat is now the watched one
         val c = client ?: return
         viewModelScope.launch {
             c.messages(row.id).onSuccess { msgs ->
@@ -2847,8 +2829,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun closeChat() {
+        val closing = _state.value.chat.longId
         _state.update { it.copy(chat = ChatState()) }
-        restartPresenceLoop() // vc94: stop claiming presence for the closed chat
+        WatchedChat.onChatClose(closing) // vc101: clear only if this was the watched chat
     }
 
     /** vc84: ChatScreen's scroll tracker reports follow-intent transitions here (only on

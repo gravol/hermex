@@ -184,3 +184,52 @@ B. **Persisted initial cursor per fresh topic**: the `open` frame now seeds each
    on reconnect. Device QA also caught and fixed a wiring bug the store-level
    tests could not see: the just-seeded topic must be guarded for the CURRENT
    connection too (retained frames follow the open frame immediately).
+
+## Quiet-while-watching (vc101 / 0.5.52-watch-quiet)
+
+Turn cards for the session **on screen** post SILENTLY while the app is in the
+foreground — same card, same notification id, same Reply action, no sound, no
+vibration, no badge. Everything else (other sessions, backgrounded app, frames
+without a session click) alerts exactly as before. Purely app-side: **no
+gateway, turnwatch or ntfy-server change.**
+
+Mechanism (`model/WatchedChat.kt` + `ntfy/NtfyNotifications.kt`):
+
+* `WatchedChat` — process-wide holder of the on-screen chat's LONG session id
+  and the app-foreground flag. Written ONLY from the code that owns those
+  values: `AppViewModel.openChat` / `closeChat` / `deleteSession` and the
+  ProcessLifecycleOwner observer. Never from Compose composition effects (the
+  ordering trap that left the predecessor app's visible-session key permanently
+  empty). `onChatClose` clears only a matching claim — a different chat's key
+  is never wiped by another chat's close.
+* `post()` reads the guard at post time: when the frame's parsed click link
+  (`hermex://session/<id>`, vc78 policy) matches the watched id AND the app is
+  foregrounded, the card goes to `CHANNEL_QUIET` (`ntfy_quiet`: IMPORTANCE_LOW,
+  `setSound(null,null)`, no vibration, no badge) plus `setSilent(true)` on the
+  builder.
+
+**Silent, never skipped.** A skip would delete the card — and with it the
+inline-reply affordance — at the exact moment visibility can change (glance
+away, screen off a second later). The quiet card sits in the shade; a later
+loud push for the same message id REPLACES it (same notification id), so
+returning to a notification list that reflects reality.
+
+Why not the server: turnwatch's presence suppression needs a writer for
+`~/.hermes/presence.db` and a gateway verb; both are server-side changes this
+lineage deliberately avoids (update-mess). The vc93/vc94 `session.presence`
+heartbeat is REMOVED in vc101 — the verb was never registered on the gateway
+(only `client.activity` exists), so every ping answered -32601 into a
+runCatching. See `docs/PRESENCE_WATCHING_SYSTEM.md` § SUPERSEDED.
+
+Behavior matrix (guard = watched id match AND app foreground):
+
+| situation                                | card        |
+|------------------------------------------|-------------|
+| turn finished for the chat on screen     | SILENT      |
+| turn finished for another session        | loud (normal)|
+| app backgrounded / screen off            | loud (normal)|
+| no chat open (roster/settings)           | loud (normal)|
+| frame without a session click (cron etc.)| loud (normal)|
+
+QA: compiled clean (0.5.52-watch-quiet); device verification pending — bench
+first, then the user's phone.

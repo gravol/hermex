@@ -14,8 +14,8 @@ android {
         applicationId = "com.gravol.hermesclone"
         minSdk = 26
         targetSdk = 35
-        versionCode = 100
-        versionName = "0.5.51-live-segments"
+        versionCode = 101
+        versionName = "0.5.52-watch-quiet"
     }
 
 

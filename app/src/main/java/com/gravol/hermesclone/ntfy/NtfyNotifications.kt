@@ -17,6 +17,7 @@ import com.gravol.hermesclone.model.NtfyConfig
 import com.gravol.hermesclone.model.NtfyTopicEntry
 import com.gravol.hermesclone.model.NotificationRouting
 import com.gravol.hermesclone.model.SavedGateway
+import com.gravol.hermesclone.model.WatchedChat
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 
@@ -53,6 +54,9 @@ object NtfyNotifications {
     const val CHANNEL_SERVICE = "ntfy_service"
     /** LOW card while an inline reply is in flight (its own id, never a message id). */
     const val CHANNEL_REPLY = "ntfy_reply"
+    /** vc101: quiet rail — the on-screen chat's cards post here SILENTLY (no sound,
+     *  vibration or badge), same notification id + Reply action as the loud card. */
+    const val CHANNEL_QUIET = "ntfy_quiet"
     const val ONGOING_ID = 7701
     internal const val MSG_ID_BASE = 7710
     internal const val MSG_ID_SPAN = 900
@@ -110,6 +114,15 @@ object NtfyNotifications {
         nm.createNotificationChannel(NotificationChannel(
             CHANNEL_REPLY, "Reply sending", NotificationManager.IMPORTANCE_LOW)
             .apply { description = "Inline notification reply in flight"; setShowBadge(false) })
+        // vc101: watched-chat quiet rail — LOW importance, silent, no badge. Card
+        // content is IDENTICAL to the loud path; only the alerting is muted while
+        // the user is looking at that session (WatchedChat guard in post()).
+        nm.createNotificationChannel(NotificationChannel(
+            CHANNEL_QUIET, "Watched chats", NotificationManager.IMPORTANCE_LOW)
+            .apply {
+                description = "Turn cards for the chat on your screen — silent"
+                setShowBadge(false); setSound(null, null); enableVibration(false)
+            })
     }
 
     fun hasNotifPermission(ctx: Context): Boolean =
@@ -219,6 +232,12 @@ object NtfyNotifications {
         // title is "Turn finished | <chat title>"; strip the prefix so the chat
         // header and the card describe the same session the same way.
         val link = NotificationRouting.parseSessionClick(frame.click)
+        // vc101: quiet-while-watching — a card for the session on screen (app
+        // foregrounded) posts SILENT on its own LOW channel: same id, Reply action
+        // kept. Never a skip: visibility can change a second later, and a skipped
+        // card is gone with its inline-reply affordance. A loud push for the same
+        // message id later REPLACES the quiet card (same notification id).
+        val quiet = link != null && WatchedChat.isWatching(link.sessionId)
         val (gwId, profile) = linkAssociation(ctx)
         val contentIntent = if (link != null) {
             openSessionIntent(ctx, link.sessionId, title.substringAfter(" | ").ifBlank { "Hermes" }, id)
@@ -228,7 +247,8 @@ object NtfyNotifications {
                 Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         }
-        val builder = NotificationCompat.Builder(ctx, channelFor(topic, frame.priority))
+        val builder = NotificationCompat.Builder(
+            ctx, if (quiet) CHANNEL_QUIET else channelFor(topic, frame.priority))
             .setSmallIcon(R.drawable.ic_ntfy_stat)
             .setContentTitle(title)
             .setContentText(text)
@@ -239,6 +259,7 @@ object NtfyNotifications {
             .setPriority(if (high) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
         if (link != null && gwId.isNotEmpty() && findLinkGateway(ctx, gwId) != null)
             builder.addAction(replyAction(ctx, link.sessionId, title.substringAfter(" | ").ifBlank { "Hermes" }, gwId, profile))
+        if (quiet) builder.setSilent(true) // vc101: belt-and-suspenders over the LOW channel
         val n = builder.build()
         ctx.getSystemService(NotificationManager::class.java).notify(MSG_TAG, id, n)
         return id

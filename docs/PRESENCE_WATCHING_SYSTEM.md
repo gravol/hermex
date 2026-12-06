@@ -40,3 +40,27 @@ needs foreground to resume the presence heartbeat).
 PROOF: presence row for this chat advances every 15s (45s TTL); turnwatch
 _presence_watching() -> True while watched, False otherwise. Lease heuristics now
 pure fallback (presence.db exists => leases never consulted).
+
+## SUPERSEDED (vc101 / 0.5.52-watch-quiet, 2026-12-06)
+
+The design above was never fully landed and is replaced by a purely
+client-side guard — no server changes at all:
+
+* **App heartbeat REMOVED (vc101).** The vc93/vc94 code pinged `session.presence`
+  every 15s. Verified against the current hermes-agent tree (2026-12-06): that
+  verb is not registered anywhere — the only presence RPC is `client.activity`,
+  and dispatch is a direct name lookup with no aliasing. Every ping answered
+  -32601, swallowed by runCatching. (The PROOF section above describes a
+  deployment state that no longer matches the source tree; treat it as history.)
+* **Replaced by quiet-while-watching in the app:** `WatchedChat` + a silent
+  notification channel in `NtfyNotifications.post()` — a turn card for the chat
+  on screen posts SILENTLY (same id, Reply action kept) while the app is
+  foregrounded. Design + behavior matrix: `docs/ntfy-delivery.md` §
+  Quiet-while-watching.
+* **Server side stays as-is:** no gateway verb added, no turnwatch change, no
+  presence.db writer. The stale rows in `~/.hermes/presence.db` (last expiry
+  2026-12-02) keep turnwatch in its "presence deployed and silent → push" mode,
+  which is exactly what the app-side guard expects: pushes always arrive, the
+  app decides loud vs silent at post time.
+* **Reversal list above:** step 3 (app) executed as removal in vc101; steps 1–2
+  are moot — nothing server-side was ever landed to revert.
