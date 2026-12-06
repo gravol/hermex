@@ -17,11 +17,11 @@ class AppearanceTest {
     }
     @Test fun officialDarkTokensArePreserved() {
         val p = resolvePalette(true)
-        assertEquals(0xFF000022L, p.background)
-        assertEquals(0xFF0C1A3CL, p.surface)
-        assertEquals(0xFF12123AL, p.card)
-        assertEquals(0xFF272740L, p.bubble)
-        assertEquals(0xFF447CFFL, p.action)
+        assertEquals(0xFF0A0A0AL, p.background)
+        assertEquals(0xFF141414L, p.surface)
+        assertEquals(0xFF262626L, p.card)
+        assertEquals(0xFF2D4A35L, p.bubble)
+        assertEquals(0xFF3A7D44L, p.action)
         assertEquals(0xFF8B5CF6L, p.accent)
     }
     @Test fun lightModeHasItsOwnReadablePalette() {
