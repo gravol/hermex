@@ -31,6 +31,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.border
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Link
@@ -1914,7 +1916,7 @@ private fun TurnPill(tools: List<ToolCard>, key: String, defaultExpanded: Boolea
     // user->turn-end ("Worked for 3 hr, 47 min · 4 messages" VERIFIED); chevron sits
     // right after the text (› collapsed, ⌄ expanded) with a divider under the row;
     // expanding paints the hidden assistant bodies inline, not tool rows.
-    if (hiddenMsgs.isNotEmpty()) {
+    if (hiddenMsgs.isNotEmpty() && tools.isEmpty()) {
         val dur = durationSec?.let {
             when {
                 it >= 3600 -> "%d hr, %d min".format(it / 3600, (it % 3600) / 60)
@@ -1959,52 +1961,49 @@ private fun TurnPill(tools: List<ToolCard>, key: String, defaultExpanded: Boolea
     // Legacy single-message/live pill: official pre-fold phrasing "Worked for 5 min,
     // 58 sec · 6 tools" (VERIFIED 2026-11-27); expanded detail card keeps the
     // "Ran N commands..." rows.
-    val label = if (durationSec != null) {
-        val dur = if (durationSec >= 60)
-            "%d min, %d sec".format(durationSec / 60, durationSec % 60)
-        else "%d sec".format(durationSec)
-        "Worked for $dur · ${tools.size} ${if (tools.size == 1) "tool" else "tools"}"
-    } else buildString {
+    val label = buildString {
         append("Ran ")
         append(if (commands == 1) "1 command" else "$commands commands")
         if (others > 0) {
             append(" and made ")
-            append(if (others == 1) "1 tool call" else "$others tool calls")
+            append(if (others == 1) "a tool call" else "$others tool calls")
         }
     }
     Column(modifier.fillMaxWidth()) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(HmTurnPill)
+                .clip(RoundedCornerShape(16.dp))
+                .background(HmGreen.copy(alpha = 0.10f))
+                .border(1.dp, HmGreen.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
                 .clickable { expanded = !expanded }
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (allDone) {
                 Box(
                     Modifier
-                        .size(18.dp)
+                        .size(20.dp)
                         .clip(CircleShape)
-                        .background(HmTurnCheck),
+                        .background(HmGreen),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(Icons.Filled.Check, contentDescription = null,
-                        tint = Color(0xFFEAF7EE), modifier = Modifier.size(12.dp))
+                        tint = Color(0xFF06210B), modifier = Modifier.size(14.dp))
                 }
             } else {
-                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = HmLiveBlue)
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = HmGreen)
             }
             Spacer(Modifier.width(10.dp))
             Text(label, color = HmTextPrimary, fontSize = 14.sp,
                 modifier = Modifier.weight(1f))
-            Icon(Icons.Filled.ExpandMore, contentDescription = null,
-                tint = HmTextMuted, modifier = Modifier.size(20.dp))
+            Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                contentDescription = null, tint = HmTextMuted, modifier = Modifier.size(20.dp))
         }
         AnimatedVisibility(visible = expanded) {
-            Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.padding(top = 8.dp, start = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 tools.forEach { ToolPill(it) }
+                hiddenMsgs.forEach { SelectionContainer { MdText(it.content, onUrl, onUrlLong) } }
             }
         }
     }
@@ -2012,34 +2011,39 @@ private fun TurnPill(tools: List<ToolCard>, key: String, defaultExpanded: Boolea
 
 @Composable
 private fun ToolPill(t: ToolCard) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(HmToolPill)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-    ) {
-        Box(
-            Modifier
-                .size(7.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(if (!t.done) HmLiveBlue else if (t.ok != false) HmGreen else HmDanger),
-        )
-        Spacer(Modifier.width(8.dp))
-        Text(
-            buildString {
-                append(if (t.done) "Ran " else "Using ")
-                append(t.name)
-                if (t.context.isNotBlank()) {
-                    append(": ")
-                    append(t.context.take(80))
-                }
-                if (t.done) t.durationS?.let { append(" · %.1fs".format(it)) }
-            },
-            color = HmTextPrimary, fontSize = 12.sp, fontFamily = FontFamily.Monospace,
-            maxLines = 1, overflow = TextOverflow.Ellipsis,
-        )
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        // left tree connector (official indents tool rows under the summary pill)
+        Box(Modifier.width(2.dp).height(36.dp).background(HmBorder))
+        Spacer(Modifier.width(10.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(16.dp))
+                .background(HmGreen.copy(alpha = 0.10f))
+                .border(1.dp, HmGreen.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+        ) {
+            Icon(if (t.name == "terminal") Icons.Filled.Terminal else Icons.Filled.Build,
+                contentDescription = null, tint = HmGreen, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(10.dp))
+            Text(toolLabel(t), color = HmTextPrimary, fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold)
+            if (t.context.isNotBlank()) {
+                Spacer(Modifier.width(8.dp))
+                Text(t.context, color = HmTextMuted, fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            }
+        }
     }
+}
+
+private fun toolLabel(t: ToolCard): String = when {
+    t.name == "terminal" -> if (t.done) "Ran command" else "Running command"
+    t.name == "execute_code" || t.name == "code" -> "Execute code"
+    t.done -> "Ran ${t.name}"
+    else -> "Using ${t.name}"
 }
 
 /**
