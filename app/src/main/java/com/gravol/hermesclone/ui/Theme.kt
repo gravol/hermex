@@ -27,7 +27,7 @@ data class ChatShape(
     val bubbleRadiusDp: Int = 20,
     val spacingDp: Int = 16,
     val composerRoomy: Boolean = false,
-    val composerChip: Boolean = false,
+    val composerChip: Boolean = true,
     val stamps: Boolean = false,
     val headerSub: Boolean = false,
     val stripPill: Boolean = true,

@@ -2644,8 +2644,9 @@ private fun ChatComposer(
                     }
                 }
                 @Composable fun chipComp() {
-                    // vc102: the model chip is a knob (official composer is single-line)
-                    if (LocalChatShape.current.composerChip && modelName.isNotBlank()) {
+                    // vc110: always show the model chip (Nous-style) when a model is set;
+                    // the old stored "off" pref must not hide it
+                    if (modelName.isNotBlank()) {
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(14.dp))
@@ -2744,8 +2745,9 @@ private fun ChatComposer(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         attachComp()
                         Spacer(Modifier.width(6.dp))
-                        fieldComp(Modifier.weight(1f))
+                        // vc110: model chip sits right after [+] like the Nous app
                         chipComp()
+                        fieldComp(Modifier.weight(1f))
                         rightComp()
                     }
                 } else {
