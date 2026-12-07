@@ -268,8 +268,6 @@ internal fun NotificationsSettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
     val approvals = cp.notifApprovals
     val automations = cp.notifAutomations
     val gatewayStatus = cp.notifGatewayStatus
-    val showSource = cp.notifShowSource
-    val workingAgents = cp.notifWorkingAgents
     val ctx = LocalContext.current
     SettingsSubScreenScaffold("Notifications", onBack) { pad ->
         Column(
@@ -309,24 +307,6 @@ internal fun NotificationsSettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
                 SettingDivider()
                 ToggleRow("Gateway Status", "Applies to topics assigned category=gateway.",
                     gatewayStatus) { vm.setClonePref("notif_gateway", it) }
-            }
-            Text("Choose sounds, vibration and how notifications appear on this device.",
-                color = HmTextMuted, fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
-            SubSectionHeader("Appearance")
-            SettingCard {
-                ToggleRow("Show Source",
-                    "Shows which app a message came from, such as Telegram or WhatsApp. Applies to new notifications. Event details and routine names are always shown.",
-                    showSource) { vm.setClonePref("notif_source", it) }
-            }
-            SubSectionHeader("Working Agents")
-            SettingCard {
-                ToggleRow("Working Agents",
-                    "Show which agents are working, for how long, what they are doing and any question waiting for you, in an ongoing notification while Hermes Agent is in the background. Turning this off removes it from this device.",
-                    workingAgents) { vm.setClonePref("notif_working", it) }
-            }
-            SubSectionHeader("Instances")
-            SettingCard {
-                SettingRow(Icons.Outlined.Hub, "Instances", null)
             }
             Spacer(Modifier.height(24.dp))
         }

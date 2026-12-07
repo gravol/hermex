@@ -112,8 +112,6 @@ data class ClonePrefs(
     val notifApprovals: Boolean = true,
     val notifAutomations: Boolean = true,
     val notifGatewayStatus: Boolean = true,
-    val notifShowSource: Boolean = true,
-    val notifWorkingAgents: Boolean = true,
     val requireLock: Boolean = false,
     // vc103: the clean official (Nous) chat layout is now the DEFAULT — assistant body in
     // a subtle card, no timestamps/subtitle/thought row, single-row composer, pill status
@@ -486,8 +484,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             notifApprovals = p.getBoolean("cp_notif_approvals", true),
             notifAutomations = p.getBoolean("cp_notif_automations", true),
             notifGatewayStatus = p.getBoolean("cp_notif_gateway", true),
-            notifShowSource = p.getBoolean("cp_notif_source", true),
-            notifWorkingAgents = p.getBoolean("cp_notif_working", true),
             requireLock = p.getBoolean("cp_require_lock", false),
             shapeBubbleRadius = p.getInt("cp_shape_bubble_radius", 20),
             shapeSpacing = p.getInt("cp_shape_spacing", 16),
@@ -531,8 +527,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 "notif_approvals" -> c.copy(notifApprovals = value as Boolean)
                 "notif_automations" -> c.copy(notifAutomations = value as Boolean)
                 "notif_gateway" -> c.copy(notifGatewayStatus = value as Boolean)
-                "notif_source" -> c.copy(notifShowSource = value as Boolean)
-                "notif_working" -> c.copy(notifWorkingAgents = value as Boolean)
                 "require_lock" -> c.copy(requireLock = value as Boolean)
                 "shape_bubble_radius" -> c.copy(shapeBubbleRadius = value as Int)
                 "shape_spacing" -> c.copy(shapeSpacing = value as Int)
