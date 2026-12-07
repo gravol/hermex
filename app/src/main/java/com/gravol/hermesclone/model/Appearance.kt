@@ -69,13 +69,15 @@ fun resolvePalette(dark: Boolean, accentIndex: Int = 0, backgroundIndex: Int = 0
     val normalizedAccent = accentIndex.takeIf { it in appearanceAccents.indices } ?: 0
     val chosen = appearanceAccents[normalizedAccent]
     val p = if (dark) AppPalette(true,
-        // vc104: default dark palette = official (Nous) neutral-on-black + green accents,
-        // so the chat reads clean like the official app out of the box. Dial later via
-        // Settings ▸ Look & Feel (accent / background / custom colors).
-        listOf(0xFF0A0A0AL, 0xFF000000L, 0xFF1E1E24L).getOrElse(backgroundIndex) { 0xFF0A0A0AL },
-        0xFF141414L, 0xFF262626L, 0xFF2D4A35L, 0xFFF4F1EBL, 0xFFABA9A5L,
-        chosen, if (normalizedAccent == 0) 0xFF3A7D44L else chosen,
-        0xFF2A2A2AL, 0xFF1E1E1EL, 0xFF2A2A2AL, 0xFF2A2A2AL, 0xFF3A7D44L, 0xFF1A1A1AL, 0xFF141414L)
+        // vc113: default dark palette = the MEASURED official (Nous) navy/blue palette,
+        // pixel-sampled from the live official app (vc104's near-black + green was wrong).
+        // bg #000022 · surface/composer/popup #0C1A3C · card + user pill #272740 ·
+        // accent (links/Working) #447CFF · thinking #8B5CF6 (accent slot) · stop #402B43.
+        // Dial later via Settings ▸ Look & Feel (accent / background / custom colors).
+        listOf(0xFF000022L, 0xFF000000L, 0xFF1E1E24L).getOrElse(backgroundIndex) { 0xFF000022L },
+        0xFF0C1A3CL, 0xFF272740L, 0xFF272740L, 0xFFF4F1EBL, 0xFF676571L,
+        chosen, if (normalizedAccent == 0) 0xFF447CFFL else chosen,
+        0xFF29294CL, 0xFF1D2761L, 0xFF2C3A57L, 0xFF17313FL, 0xFF402B43L, 0xFF131331L, 0xFF070727L)
     else AppPalette(false,
         if (backgroundIndex == 1) 0xFFF4EFE6L else 0xFFFFFFFFL,
         0xFFF0F2F8L, 0xFFF8F9FDL, 0xFFE4E8F2L, 0xFF181B28L, 0xFF5A6070L,
