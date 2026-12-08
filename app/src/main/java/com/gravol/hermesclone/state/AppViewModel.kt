@@ -798,12 +798,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun fetchContextBreakdown() {
         val chat = _state.value.chat
         val w = ws ?: return
-        if (chat.longId.isEmpty()) return
+        // session.context_breakdown is a session-scoped RPC: the gateway resolves it against the
+        // IN-MEMORY runtime registry (_sessions keyed by the resume short id), NOT the stored long id.
+        // Sending chat.longId returns 4001 "session not found" (gateway log: "session-scoped RPC
+        // rejected ... not in memory"). Use the runtime short id like prompt.submit/steer/interrupt.
+        val sid = chat.shortId?.takeIf { it.isNotBlank() } ?: return
         _state.update { it.copy(chat = it.chat.copy(contextLoading = true)) }
         viewModelScope.launch {
             runCatching {
                 w.rpc("session.context_breakdown", buildJsonObject {
-                    put("session_id", chat.longId)
+                    put("session_id", sid)
                     put("profile", chat.profile)
                 }) as? JsonObject
             }.onSuccess { res ->
