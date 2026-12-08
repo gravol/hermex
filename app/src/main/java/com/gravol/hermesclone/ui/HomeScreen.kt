@@ -573,9 +573,8 @@ private fun SessionChildRow(
             LaunchedEffect(working) { while (working) { nowMs = System.currentTimeMillis(); delay(1000) } }
             val secs = ((nowMs - (sinceMs ?: nowMs)) / 1000L).coerceAtLeast(0L)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(12.dp), strokeWidth = 2.dp, color = HmLiveBlue,
-                )
+                // vc117 (Jeff 2026-12-08): working row badge = spinning orb, not a blue spinner
+                ThinkingOrb(Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(
                     "${secs / 60}:${"%02d".format(secs % 60)}",

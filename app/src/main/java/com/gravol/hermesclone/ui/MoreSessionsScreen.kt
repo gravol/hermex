@@ -271,7 +271,8 @@ private fun MoreSessionRow(
             }
             Spacer(Modifier.width(14.dp))
         } else if (working) {
-            CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 2.dp, color = HmLiveBlue)
+            // vc117 (Jeff 2026-12-08): spinning orb on working rows, same as home
+            ThinkingOrb(Modifier.size(14.dp))
             Spacer(Modifier.width(12.dp))
         } else {
             Box(Modifier.size(8.dp).clip(CircleShape).background(HmLiveBlue.copy(alpha = 0.5f)))
