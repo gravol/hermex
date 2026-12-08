@@ -200,6 +200,10 @@ data class ChatState(
     /** session.context_breakdown (VERIFIED live 2026-11-26), fetched when Session Settings opens */
     val context: com.gravol.hermesclone.model.ContextUsage? = null,
     val contextLoading: Boolean = false,
+    /** session.usage "compressions" — compactions this session has undergone (server carries the
+     *  count across compaction rotations). Null until loaded, or when the route has no compressor;
+     *  the sheet shows "—" then, never an invented zero. */
+    val compressions: Int? = null,
     /** vc66: files staged via the + menu, rendered as chips above the composer */
     val pendingAttachments: List<com.gravol.hermesclone.model.PendingAttach> = emptyList(),
 )
@@ -787,7 +791,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun openChatSettings(open: Boolean) {
         _state.update { it.copy(chat = it.chat.copy(settingsSheet = open)) }
-        if (open) fetchContextBreakdown()
+        if (open) {
+            fetchContextBreakdown()
+            fetchCompressions()
+        }
     }
     fun openChatRename(open: Boolean) = _state.update { it.copy(chat = it.chat.copy(renameTarget = open)) }
 
@@ -835,6 +842,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }.onFailure {
                 _state.update { st -> st.copy(chat = st.chat.copy(contextLoading = false)) }
             }
+        }
+    }
+
+    /** session.usage — same session-scoped short id as the breakdown above. The payload carries
+     *  "compressions" (gateway/session_usage.py: the compressor's count, carried across compaction
+     *  rotations by note_compression/seed_compression_count) whenever the route has a compressor;
+     *  absent key = no compressor on this route, which stays null so the sheet shows "—". */
+    private fun fetchCompressions() {
+        val chat = _state.value.chat
+        val w = ws ?: return
+        val sid = chat.shortId?.takeIf { it.isNotBlank() } ?: return
+        viewModelScope.launch {
+            val res = runCatching {
+                w.rpc("session.usage", buildJsonObject {
+                    put("session_id", sid)
+                    if (chat.profile.isNotBlank()) put("profile", chat.profile)
+                }) as? JsonObject
+            }.getOrNull() ?: return@launch
+            val count = (res["compressions"] as? JsonPrimitive)?.intOrNull
+            _state.update { st -> st.copy(chat = st.chat.copy(compressions = count)) }
         }
     }
 

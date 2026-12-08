@@ -67,6 +67,9 @@ internal fun VisualSessionSettingsSheet(vm: AppViewModel, st: UiState, chat: Cha
                         Text(compactTokens(category.tokens), color = HmTextMuted, fontSize = 17.sp)
                     }
                 }
+                // vc119: compaction count from session.usage "compressions" (null = route has no
+                // compressor or the read failed — "—", never an invented zero).
+                VisualInfoRow(Icons.Outlined.History, "Compactions", chat.compressions?.toString() ?: "—")
                 SectionCaption("Model")
                 SettingCard {
                     VisualInfoRow(Icons.Outlined.Memory, "Model", chat.model ?: "Not loaded")
@@ -91,9 +94,17 @@ internal fun VisualSessionSettingsSheet(vm: AppViewModel, st: UiState, chat: Cha
                 Box(Modifier.fillMaxWidth().padding(vertical = 10.dp)
                     .clip(RoundedCornerShape(18.dp)).border(1.dp, HmCardBorder, RoundedCornerShape(18.dp))
                     .clickable { details = true }.padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) { ContextSummary(chat.context, chat.contextLoading) }
-                        Icon(Icons.Outlined.ChevronRight, "Session details", tint = HmTextMuted)
+                    Column {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) { ContextSummary(chat.context, chat.contextLoading) }
+                            Icon(Icons.Outlined.ChevronRight, "Session details", tint = HmTextMuted)
+                        }
+                        // vc119: compaction count right under the ctx summary (session.usage).
+                        chat.compressions?.let {
+                            Text(if (it == 1) "1 compaction" else "$it compactions",
+                                color = HmTextMuted, fontSize = 13.sp,
+                                modifier = Modifier.padding(top = 8.dp))
+                        }
                     }
                 }
                 Spacer(Modifier.height(18.dp))
