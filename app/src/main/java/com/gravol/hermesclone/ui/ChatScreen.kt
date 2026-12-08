@@ -13,6 +13,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -1392,7 +1393,7 @@ private fun ClarifyBody(vm: AppViewModel, srq: PendingSrq) {
 @Composable
 private fun MdText(raw: String, onUrl: (String) -> Unit = {}, onUrlLong: (String) -> Unit = onUrl) {
     val blocks = raw.split("```")
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         blocks.forEachIndexed { i, block ->
             if (i % 2 == 1) {
                 // fenced code block — first line may be the language tag
@@ -1424,24 +1425,61 @@ private fun MdText(raw: String, onUrl: (String) -> Unit = {}, onUrlLong: (String
                         }
                         TableCard(header, body)
                         Spacer(Modifier.height(4.dp))
-                    } else {
-                        // markdown heading (# … ######): strip markers, render bold+larger
-                        val h = Regex("^(#{1,6})\\s+(.*)$").find(l)
-                        when {
-                            h != null -> {
-                                val level = h.groupValues[1].length
-                                LinkableText(inlineMd(h.groupValues[2]), onUrl, onUrlLong, color = HmTextPrimary,
-                                    fontSize = (19 - level).coerceIn(14, 18).sp,
-                                    fontWeight = FontWeight.Bold, lineHeight = 24.sp,
-                                    modifier = Modifier.padding(top = 4.dp))
-                            }
-                            // vc81: official body pitch measured 56.5px @density356 on the
-                            // matched session = 25.4dp ≈ 17sp × 1.5 (clone was 54px/24sp)
-                            l.isNotBlank() -> LinkableText(inlineMd(l), onUrl, onUrlLong, color = HmTextPrimary,
-                                fontSize = 17.sp, lineHeight = 25.5.sp)
-                        }
-                        j++
+                        continue
                     }
+                    if (l.isBlank()) { j++; continue }
+                    // markdown heading (# … ######): strip markers, render bold+larger
+                    val h = Regex("^(#{1,6})\\s+(.*)$").find(l)
+                    if (h != null) {
+                        val level = h.groupValues[1].length
+                        LinkableText(inlineMd(h.groupValues[2]), onUrl, onUrlLong, color = HmTextPrimary,
+                            fontSize = (19 - level).coerceIn(14, 18).sp,
+                            fontWeight = FontWeight.Bold, lineHeight = 24.sp,
+                            modifier = Modifier.padding(top = 4.dp))
+                        j++
+                        continue
+                    }
+                    // vc118: real lists (official: bullet dot / number + hanging indent).
+                    // Before this, "- item" / "1. item" rendered as literal marker text.
+                    val marker = listMarker(l)
+                    if (marker != null) {
+                        val items = mutableListOf<Pair<String, String>>()
+                        var k = j
+                        while (k < lines.size) {
+                            val m = listMarker(lines[k].trim()) ?: break
+                            items.add(m to lines[k].trim().replaceFirst(Regex("^([-*+]|\\d+[.)])\\s+"), ""))
+                            k++
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items.forEach { (mk, body) ->
+                                Row(Modifier.fillMaxWidth()) {
+                                    ListMarkerCell(mk)
+                                    LinkableText(inlineMd(body), onUrl, onUrlLong, color = HmTextPrimary,
+                                        fontSize = 17.sp, lineHeight = 25.5.sp,
+                                        modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                        j = k
+                        continue
+                    }
+                    // vc118: paragraph = consecutive plain lines joined into one Text
+                    // (blank lines separate); per-line Texts used to collapse spacing.
+                    val para = StringBuilder()
+                    var k = j
+                    while (k < lines.size) {
+                        val pl = lines[k].trim()
+                        if (pl.isBlank() || listMarker(pl) != null ||
+                            Regex("^(#{1,6})\\s+").matches(pl) || pl.startsWith("|")) break
+                        if (para.isNotEmpty()) para.append('\n')
+                        para.append(pl)
+                        k++
+                    }
+                    // vc81: official body pitch measured 56.5px @density356 on the
+                    // matched session = 25.4dp ≈ 17sp × 1.5 (clone was 54px/24sp)
+                    LinkableText(inlineMd(para.toString()), onUrl, onUrlLong, color = HmTextPrimary,
+                        fontSize = 17.sp, lineHeight = 25.5.sp)
+                    j = k
                 }
             }
         }
@@ -1485,6 +1523,30 @@ private fun TableCard(header: List<String>, body: List<List<String>>) {
                         textAlign = TextAlign.Center, modifier = Modifier.weight(1f).padding(10.dp))
                 }
             }
+        }
+    }
+}
+
+/** vc118: list marker for a line — "•" for -,*,+ bullets, "N." for numbered runs. */
+private fun listMarker(line: String): String? {
+    if (Regex("^[-*+]\\s+").containsMatchIn(line)) return "•"
+    val n = Regex("^(\\d+)[.)]\\s+").find(line) ?: return null
+    return n.groupValues[1] + "."
+}
+
+/** vc118: hanging-indent marker column — gray dot for bullets, number for lists. */
+@Composable
+private fun ListMarkerCell(marker: String) {
+    Box(
+        Modifier.width(22.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        if (marker == "•") {
+            // composable theme getters can't be read inside DrawScope — capture first
+            val dot = HmTextMuted
+            Canvas(Modifier.size(6.dp)) { drawCircle(dot) }
+        } else {
+            Text(marker, color = HmTextPrimary, fontSize = 15.sp, lineHeight = 25.5.sp)
         }
     }
 }
