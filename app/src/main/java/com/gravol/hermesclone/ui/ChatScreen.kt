@@ -2490,7 +2490,7 @@ private fun ChatComposer(
                 Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = HmLiveBlue)
+                ThinkingOrb(Modifier.size(20.dp))
                 Spacer(Modifier.width(10.dp))
                 // official Lyv2;->P: label = the activity caption truncated to 120 chars
                 // (Lwwf;->m1(0x78, s) @00d1), else the literal "Writing" @00f1 — no ellipsis

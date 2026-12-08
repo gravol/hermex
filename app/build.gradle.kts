@@ -14,8 +14,8 @@ android {
         applicationId = "com.gravol.hermesclone"
         minSdk = 26
         targetSdk = 35
-        versionCode = 115
-        versionName = "0.5.64-context-card"
+        versionCode = 116
+        versionName = "0.5.65-thinking-orb"
     }
 
 
