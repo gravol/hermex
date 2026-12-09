@@ -1867,7 +1867,9 @@ private fun MessageRow(
                 // Official palette → theme-aware HmSheetSurface.card token).
                 Column(
                     Modifier.fillMaxWidth()
+                        .neonGlow(RoundedCornerShape(LocalChatShape.current.bubbleRadiusDp.dp))
                         .clip(RoundedCornerShape(LocalChatShape.current.bubbleRadiusDp.dp))
+                        .border(1.dp, HmBorder, RoundedCornerShape(LocalChatShape.current.bubbleRadiusDp.dp))
                         .background(HmSheetSurface)
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                 ) { body() }
@@ -2646,7 +2648,9 @@ private fun ChatComposer(
             Column(
                 modifier = Modifier
                     .weight(1f)
+                    .neonGlow(RoundedCornerShape(28.dp))
                     .clip(RoundedCornerShape(28.dp))
+                    .border(1.dp, HmBorder, RoundedCornerShape(28.dp))
                     .background(HmSurface)
                     .padding(start = 12.dp, end = 12.dp, top = 4.dp,
                         bottom = if (compact) 4.dp else 12.dp),

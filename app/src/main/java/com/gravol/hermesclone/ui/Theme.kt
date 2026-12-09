@@ -38,8 +38,8 @@ fun Modifier.neonGlow(shape: Shape = RoundedCornerShape(12.dp)): Modifier {
     if (!LocalCrt.current) return this
     val neon = Color(0xFF39FF14)
     return this
-        .border(6.dp, neon.copy(alpha = 0.10f), shape)
-        .border(3.dp, neon.copy(alpha = 0.22f), shape)
+        .border(6.dp, neon.copy(alpha = 0.18f), shape)
+        .border(3.dp, neon.copy(alpha = 0.38f), shape)
 }
 
 /** vc102: shape/layout knobs for the chat surface (Appearance ▸ Shapes & layout).
