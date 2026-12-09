@@ -1638,6 +1638,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     if (isCurrentChat && st.modelSheet.open) {
                         _state.update { it.copy(modelSheet = it.modelSheet.copy(levers = lv, busy = false)) }
                     }
+                    // vc123: server-side turn truth. `running` stays true across API round-
+                    // trips and flips false only at turn end — keep the fold live and the
+                    // working bar on for the whole turn, settle when the server says over.
+                    val runFlag = (pl["running"] as? JsonPrimitive)?.contentOrNull
+                        ?.let { it.equals("true", true) || it == "1" }
+                    if (isCurrentChat && runFlag != null) {
+                        _state.update { st2 -> st2.copy(chat = st2.chat.copy(
+                            running = runFlag,
+                            workingSinceMs = if (runFlag) st2.chat.workingSinceMs
+                                ?: System.currentTimeMillis() else null,
+                        )) }
+                    }
                 }
             }
             // phase 1 ignores chat-stream events (thinking.delta, message.delta, tool.complete, …)
@@ -1808,6 +1820,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // Each success re-emits session.info, which refreshes the sheet (see handleEvent).
     private val sessionLevers = java.util.concurrent.ConcurrentHashMap<String, SessionLevers>()
     private var lastReasoningLevel = "medium"
+    // vc123: freshness of the last chat-scoped event for THIS chat — the settle grace
+    // timer uses it so a lost session.info(running=false) can never stick the working
+    // bar / fold on, while tool traffic mid-turn keeps resetting it.
+    private var lastChatEventMs = 0L
 
     private fun parseLevers(pl: JsonObject) = SessionLevers(
         model = (pl["model"] as? JsonPrimitive)?.contentOrNull ?: "",
@@ -3875,6 +3891,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (!chat.open) return
         val mine = sid != null && (sid == chat.shortId || sid == chat.longId || liveIdMap[sid] == chat.longId)
         if (!mine) return
+        lastChatEventMs = System.nanoTime()
         val pl = payload as? JsonObject
         when (type) {
             "todo.updated" ->
@@ -3978,10 +3995,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         ts = System.currentTimeMillis() / 1000,
                     )
                     st.copy(chat = st.chat.copy(
-                        streaming = null, spinner = "", running = false,
-                        workingSinceMs = null,
+                        // vc123: do NOT clear `running` here — message.complete fires per API
+                        // round-trip, not per turn. Clearing it made the fold's live flag drop
+                        // during every tool gap ("response disappears between messages",
+                        // Jeff 2026-12-09). Turn end = session.info(running=false); the grace
+                        // timer below is the safety net for a lost event.
+                        streaming = null, spinner = "",
                         messages = st.chat.messages + done,
                     ))
+                }
+                // vc123: settle grace — if session.info(running=false) never arrives (dropped
+                // event), release the turn lock 4s after the last chat event so the working
+                // bar and the fold can never stick. Tool traffic mid-turn keeps resetting
+                // lastChatEventMs, so this only fires on a genuinely quiet chat.
+                val graceChat = _state.value.chat.longId
+                viewModelScope.launch {
+                    delay(4_000)
+                    val st = _state.value
+                    if (st.chat.running && st.chat.streaming == null && st.chat.longId == graceChat &&
+                        (System.nanoTime() - lastChatEventMs) > 4_000_000_000L) {
+                        _state.update { it.copy(chat = it.chat.copy(running = false, workingSinceMs = null)) }
+                    }
                 }
                 // vc91: speak the finished reply (skipped while Live Mode owns TTS)
                 _state.value.chat.messages.lastOrNull()?.let { speakReply(it.content) }

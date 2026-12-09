@@ -242,7 +242,7 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
     // hoisted above the render filter so the "Memory updates" gate can use it.
     // Keyed by the DURABLE long id — session.resume short ids are per-resume and change.
     val effPrefs = st.chatPrefs.withOverrides(st.chatOverrides[chat.longId].orEmpty())
-    val (turnMap, hiddenTurnKeys) = remember(chat.messages, chat.streaming != null) {
+    val (turnMap, hiddenTurnKeys) = remember(chat.messages, chat.streaming != null, chat.running) {
         val map = HashMap<String, TurnGroup>()
         val hiddenKeys = HashSet<String>()
         val msgs = chat.messages
@@ -251,7 +251,13 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
         // only folds once the turn settles (vc81 behavior). So WHILE live, the fold hides
         // only blank-content (tool-only/thinking-only) round-trips; text-bearing rows stay
         // visible with their Thought card. Post-settle: unchanged vc81 fold.
-        val live = chat.streaming != null
+        // vc123: `live` must survive the gaps BETWEEN round-trips (tool execution), where
+        // streaming is null and message.complete already fired. Jeff (2026-12-09): "most of
+        // the response disappears between messages" — the fold recomputed with live=false
+        // during every tool gap and hid all committed text until the next message.start.
+        // chat.running now stays true for the whole turn (server session.info running=true
+        // until turn end), so the fold stays live across round-trips and settles only after.
+        val live = chat.streaming != null || chat.running
         var i = 0
         while (i < msgs.size) {
             if (msgs[i].role == "assistant") {
@@ -292,7 +298,7 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
                 // their Thought card (Jeff: thinking must stay on screen as blocks, not one
                 // merged stream). Post-settle they fold away again (vc83: no bare Thought
                 // shells vs official).
-                (m.reasoning.isNotEmpty() && chat.streaming != null) ||
+                (m.reasoning.isNotEmpty() && (chat.streaming != null || chat.running)) ||
                 (turnMap[m.key]?.let { it.anchor == m.key && it.tools.isNotEmpty() } == true))
     }.distinctBy { it.key }
     val totalItems = renderedMsgs.size + if (chat.streaming != null) 1 else 0
