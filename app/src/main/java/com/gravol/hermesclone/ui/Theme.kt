@@ -1,13 +1,17 @@
 package com.gravol.hermesclone.ui
 
 import android.app.Activity
+import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
@@ -22,6 +26,21 @@ import com.gravol.hermesclone.state.ClonePrefs
 
 val LocalAppPalette = staticCompositionLocalOf { resolvePalette(dark = true) }
 private val LocalAppFont = staticCompositionLocalOf { NunitoFamily }
+
+/** vc121: true while the CRT overlay is on — gates neon glow on chat surfaces. */
+val LocalCrt = staticCompositionLocalOf { false }
+
+/** Neon bloom behind bordered surfaces; inert unless the CRT overlay is on.
+ *  Concentric semi-transparent rings (cheap, crisp) rather than a blur: a blur
+ *  effect would need graphicsLayer render effects per surface. */
+@Composable
+fun Modifier.neonGlow(shape: Shape = RoundedCornerShape(12.dp)): Modifier {
+    if (!LocalCrt.current) return this
+    val neon = Color(0xFF39FF14)
+    return this
+        .border(6.dp, neon.copy(alpha = 0.10f), shape)
+        .border(3.dp, neon.copy(alpha = 0.22f), shape)
+}
 
 /** vc102: shape/layout knobs for the chat surface (Appearance ▸ Shapes & layout).
  *  Defaults reproduce the pre-vc102 hardcoded geometry EXACTLY — the knobs are inert
@@ -115,6 +134,7 @@ fun HermesCloneTheme(prefs: ClonePrefs = ClonePrefs(), content: @Composable () -
         }
     }
     CompositionLocalProvider(LocalAppPalette provides palette, LocalAppFont provides font, LocalDensity provides density,
+        LocalCrt provides prefs.crtOverlay,
         LocalChatShape provides ChatShape(
             bubbleRadiusDp = prefs.shapeBubbleRadius, spacingDp = prefs.shapeSpacing,
             composerRoomy = prefs.shapeComposerRoomy, composerChip = prefs.shapeComposerChip,

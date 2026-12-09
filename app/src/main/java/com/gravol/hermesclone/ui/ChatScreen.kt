@@ -1011,6 +1011,7 @@ private fun ModelSheet(vm: AppViewModel, ms: ModelSheetState) {
                         .clip(RoundedCornerShape(12.dp))
                         .background(HmSheetSurface)
                         .border(1.dp, HmCardBorder, RoundedCornerShape(12.dp))
+                        .neonGlow(RoundedCornerShape(12.dp))
                         .clickable(enabled = currentSlug != null) { vm.toggleProvider(currentSlug!!) }
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1230,6 +1231,7 @@ private fun LeverChip(
             .clip(RoundedCornerShape(12.dp))
             .background(bg)
             .border(1.dp, border, RoundedCornerShape(12.dp))
+            .neonGlow(RoundedCornerShape(12.dp))
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 10.dp),
     ) {
@@ -1758,7 +1760,9 @@ private fun MessageRow(
             Box(
                 modifier = Modifier
                     .widthIn(max = 360.dp)
+                    .neonGlow(RoundedCornerShape(24.dp))
                     .clip(RoundedCornerShape(24.dp))
+                    .border(1.dp, HmBorder, RoundedCornerShape(24.dp))
                     .background(HmUserBubble)
                     .padding(horizontal = 15.dp, vertical = 10.dp),
             ) {
@@ -2041,6 +2045,7 @@ private fun TurnPill(tools: List<ToolCard>, key: String, defaultExpanded: Boolea
                 .clip(RoundedCornerShape(16.dp))
                 .background(HmGreen.copy(alpha = 0.10f))
                 .border(1.dp, HmGreen.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                .neonGlow(RoundedCornerShape(16.dp))
                 .clickable { expanded = !expanded }
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -2087,6 +2092,7 @@ private fun ToolPill(t: ToolCard) {
                 .clip(RoundedCornerShape(16.dp))
                 .background(HmGreen.copy(alpha = 0.10f))
                 .border(1.dp, HmGreen.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                .neonGlow(RoundedCornerShape(16.dp))
                 .padding(horizontal = 12.dp, vertical = 10.dp),
         ) {
             Icon(if (t.name == "terminal") Icons.Filled.Terminal else Icons.Filled.Build,

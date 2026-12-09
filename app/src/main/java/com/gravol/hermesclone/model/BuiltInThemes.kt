@@ -60,7 +60,7 @@ fun builtInThemes(): List<SavedTheme> = listOf(
     // #39FF14 neon accent through every structural role, CRT scanline overlay on.
     presetDark("neon-crt", "Neon CRT",
         "#020A04", "#071409", "#0B1D0E", "#112916", "#D9FFD9", "#6FBF7F", "#39FF14",
-        extraRoles = mapOf("border" to "#1E4D28", "highlight" to "#12351B", "tree" to "#1E4D28",
+        extraRoles = mapOf("border" to "#39FF14", "highlight" to "#12351B", "tree" to "#1E4D28",
             "turn" to "#0F3D1E", "stop" to "#123A20", "tableHeader" to "#0F3D1E",
             "tableBody" to "#081A0C"),
         crt = true),
