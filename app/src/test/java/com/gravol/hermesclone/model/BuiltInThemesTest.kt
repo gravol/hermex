@@ -94,4 +94,22 @@ class BuiltInThemesTest {
         assertFalse(encoded.contains(OFFICIAL_THEME_ID))
         assertEquals(users, decodeSavedThemes(encoded))
     }
+
+    @Test fun neonCrtPresetOverridesFullPaletteAndEnablesCrt() {
+        val crt = builtInThemes().first { it.id == "builtin-neon-crt" }
+        assertTrue(crt.snapshot.crt)
+        val p = resolvePalette(dark = true, crt.snapshot.accent, crt.snapshot.darkBg, crt.snapshot.darkColors)
+        assertEquals(0xFF020A04L, p.background)
+        assertEquals(0xFF39FF14L, p.accent)
+        assertEquals(0xFF39FF14L, p.action) // accent override feeds both roles
+        assertEquals(0xFF1E4D28L, p.border)
+        assertEquals(0xFF12351BL, p.highlight)
+        assertEquals(0xFF1E4D28L, p.tree)
+        assertEquals(0xFF0F3D1EL, p.turn)
+        assertEquals(0xFF123A20L, p.stop)
+        assertEquals(0xFF0F3D1EL, p.tableHeader)
+        assertEquals(0xFF081A0CL, p.tableBody)
+        // no other preset opts into the CRT overlay
+        assertFalse(builtInThemes().filter { it.id != crt.id }.any { it.snapshot.crt })
+    }
 }

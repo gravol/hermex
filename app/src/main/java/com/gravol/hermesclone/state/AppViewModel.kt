@@ -102,6 +102,7 @@ data class ClonePrefs(
     val typeface: Int = 0,
     val darkColors: String = "",
     val lightColors: String = "",
+    val crtOverlay: Boolean = false, // vc119: CRT scanline/glow overlay (Neon CRT theme)
     val chatStyle: Int = 1,
     val dismissKb: Boolean = false,
     val workspaceLoc: Boolean = true,
@@ -478,6 +479,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             typeface = p.getInt("cp_typeface", 0),
             darkColors = p.getString("cp_dark_colors", "") ?: "",
             lightColors = p.getString("cp_light_colors", "") ?: "",
+            crtOverlay = p.getInt("cp_crt_overlay", 0) == 1,
             chatStyle = p.getInt("cp_chat_style", 1),
             dismissKb = p.getBoolean("cp_dismiss_kb", false),
             workspaceLoc = p.getBoolean("cp_workspace_loc", true),
@@ -594,10 +596,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         localPrefs.edit().putInt("cp_appearance", if (officialDark) 2 else 0)
             .putInt("cp_accent", 0).putInt("cp_light_bg", 0).putInt("cp_dark_bg", 0)
             .putInt("cp_typeface", 0).putFloat("cp_text_size", 0.5f)
-            .putString("cp_dark_colors", "").putString("cp_light_colors", "").apply()
+            .putString("cp_dark_colors", "").putString("cp_light_colors", "")
+            .putInt("cp_crt_overlay", 0).apply()
         _state.update { it.copy(clonePrefs = it.clonePrefs.copy(
             appearance = if (officialDark) 2 else 0, accent = 0, lightBg = 0, darkBg = 0,
-            typeface = 0, textSize = 0.5f, darkColors = "", lightColors = "")) }
+            typeface = 0, textSize = 0.5f, darkColors = "", lightColors = "", crtOverlay = false)) }
     }
 
     // ---- vc76: Saved Themes (device-local, versioned, appearance dimensions only) ----
@@ -621,7 +624,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             id = com.gravol.hermesclone.model.newThemeId(),
             name = com.gravol.hermesclone.model.normalizeThemeName(name)!!,
             snapshot = com.gravol.hermesclone.model.themeSnapshot(cp.appearance, cp.accent, cp.lightBg,
-                cp.darkBg, cp.textSize, cp.typeface, cp.darkColors, cp.lightColors))
+                cp.darkBg, cp.textSize, cp.typeface, cp.darkColors, cp.lightColors, cp.crtOverlay))
         _state.update { it.copy(savedThemes = it.savedThemes + theme) }
         persistSavedThemes()
         return null
@@ -639,7 +642,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val s = theme.snapshot
         _state.update { it.copy(clonePrefs = it.clonePrefs.copy(
             appearance = s.appearance, accent = s.accent, lightBg = s.lightBg, darkBg = s.darkBg,
-            textSize = s.textSize, typeface = s.typeface, darkColors = s.darkColors, lightColors = s.lightColors)) }
+            textSize = s.textSize, typeface = s.typeface, darkColors = s.darkColors, lightColors = s.lightColors,
+            crtOverlay = s.crt)) }
     }
 
     fun renameTheme(id: String, name: String): String? {

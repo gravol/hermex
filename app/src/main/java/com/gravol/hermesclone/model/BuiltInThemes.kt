@@ -22,14 +22,15 @@ fun isBuiltInThemeId(id: String): Boolean =
     id == OFFICIAL_THEME_ID || id.startsWith(BUILT_IN_THEME_PREFIX)
 
 private fun presetDark(id: String, name: String, background: String, surface: String,
-    card: String, bubble: String, text: String, muted: String, accent: String) = SavedTheme(
+    card: String, bubble: String, text: String, muted: String, accent: String,
+    extraRoles: Map<String, String> = emptyMap(), crt: Boolean = false) = SavedTheme(
     id = BUILT_IN_THEME_PREFIX + id, name = name,
     snapshot = ThemeSnapshot(appearance = 2, accent = 0, lightBg = 0, darkBg = 0,
         textSize = 0.5f, typeface = 0,
         darkColors = encodeThemeOverrides(mapOf(
             "background" to background, "surface" to surface, "card" to card,
-            "bubble" to bubble, "text" to text, "muted" to muted, "accent" to accent)),
-        lightColors = ""))
+            "bubble" to bubble, "text" to text, "muted" to muted, "accent" to accent) + extraRoles),
+        lightColors = "", crt = crt))
 
 private fun presetLight(id: String, name: String, background: String, surface: String,
     card: String, bubble: String, text: String, muted: String, accent: String) = SavedTheme(
@@ -55,6 +56,14 @@ fun builtInThemes(): List<SavedTheme> = listOf(
         "#1E1E2E", "#313244", "#45475A", "#45475A", "#CDD6F4", "#A6ADC8", "#89B4FA"),
     presetDark("solarized-dark", "Solarized Dark",
         "#002B36", "#073642", "#0A4353", "#073642", "#EEE8D5", "#8F9FAA", "#268BD2"),
+    // vc119: one-click cyberpunk — near-black green-tinted surfaces, phosphor text,
+    // #39FF14 neon accent through every structural role, CRT scanline overlay on.
+    presetDark("neon-crt", "Neon CRT",
+        "#020A04", "#071409", "#0B1D0E", "#112916", "#D9FFD9", "#6FBF7F", "#39FF14",
+        extraRoles = mapOf("border" to "#1E4D28", "highlight" to "#12351B", "tree" to "#1E4D28",
+            "turn" to "#0F3D1E", "stop" to "#123A20", "tableHeader" to "#0F3D1E",
+            "tableBody" to "#081A0C"),
+        crt = true),
     presetLight("light-paper", "Light Paper",
         "#FAF7F0", "#F1EDE3", "#FFFFFF", "#E9E2D3", "#2B2A26", "#6B675E", "#6D4AE0"),
     presetLight("catppuccin-latte", "Catppuccin Latte",

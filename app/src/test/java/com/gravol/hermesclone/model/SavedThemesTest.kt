@@ -95,10 +95,11 @@ class SavedThemesTest {
         assertNotNull(validateThemeName("Official baseline", visible, excludeId = "u"))
     }
 
-    @Test fun applyWritesExactlyTheEightAppearanceKeys() {
+    @Test fun applyWritesExactlyTheNineAppearanceKeys() {
         val keys = snap().prefValues().keys
         assertEquals(setOf("cp_appearance", "cp_accent", "cp_light_bg", "cp_dark_bg",
-            "cp_text_size", "cp_typeface", "cp_dark_colors", "cp_light_colors"), keys)
+            "cp_text_size", "cp_typeface", "cp_dark_colors", "cp_light_colors",
+            "cp_crt_overlay"), keys)
         // no chat/gateway/notification key can ever be touched by an apply
         assertTrue(keys.none { it.startsWith("hm_") || it.contains("gw") || it.contains("notif") })
     }
@@ -116,5 +117,17 @@ class SavedThemesTest {
         val once = decodeSavedThemes(encodeSavedThemes(listOf(SavedTheme("r", "R", snap()))))
         val twice = decodeSavedThemes(encodeSavedThemes(once))
         assertEquals(once, twice)
+    }
+
+    @Test fun crtFlagRoundTripsAndLegacySnapshotsDefaultFalse() {
+        val t = SavedTheme("crt", "C", ThemeSnapshot(2, 0, 0, 0, 0.5f, 0, "", "", crt = true))
+        val decoded = decodeSavedThemes(encodeSavedThemes(listOf(t)))
+        assertTrue(decoded[0].snapshot.crt)
+        val legacy = """{"v":1,"themes":[{"id":"l","name":"L","appearance":2,"accent":0,
+            "light_bg":0,"dark_bg":0,"text_size":0.5,"typeface":0,
+            "dark_colors":"","light_colors":""}]}"""
+        assertFalse(decodeSavedThemes(legacy)[0].snapshot.crt)
+        // applying a crt snapshot writes the overlay pref as 1
+        assertEquals(1, t.snapshot.prefValues()["cp_crt_overlay"])
     }
 }

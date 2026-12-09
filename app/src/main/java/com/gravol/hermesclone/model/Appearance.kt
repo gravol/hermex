@@ -31,7 +31,10 @@ data class AppPalette(
         fun color(key: String, fallback: Long) = parseThemeColor(values[key]) ?: fallback
         return copy(background = color("background", background), surface = color("surface", surface),
             card = color("card", card), bubble = color("bubble", bubble), text = color("text", text),
-            muted = color("muted", muted), accent = color("accent", accent), action = color("accent", action))
+            muted = color("muted", muted), accent = color("accent", accent), action = color("accent", action),
+            border = color("border", border), highlight = color("highlight", highlight),
+            tree = color("tree", tree), turn = color("turn", turn), stop = color("stop", stop),
+            tableHeader = color("tableHeader", tableHeader), tableBody = color("tableBody", tableBody))
     }
 }
 
@@ -39,6 +42,11 @@ val appearanceRoles = linkedMapOf(
     "background" to "Background", "surface" to "Composer & menus", "card" to "Cards & sheets",
     "bubble" to "User bubbles", "text" to "Main text", "muted" to "Muted text", "accent" to "Accent",
 )
+
+/** vc119: every key a theme snapshot may override — the 7 UI-tunable roles plus the
+ *  structural roles, so built-in presets (and saved themes) can reach the full palette. */
+val themeRoleKeys = appearanceRoles.keys +
+    setOf("border", "highlight", "tree", "turn", "stop", "tableHeader", "tableBody")
 val appearanceAccents = listOf(0xFF8B5CF6L, 0xFF447CFFL, 0xFF5B5BD6L, 0xFF4BDDC7L,
     0xFF66DD4BL, 0xFFE8C547L, 0xFFE8884BL, 0xFFE45B5BL, 0xFFE45B9AL)
 
@@ -51,11 +59,11 @@ fun themeHex(color: Long): String = "#%06X".format(color and 0xFFFFFFL)
 fun themeOverrides(raw: String): Map<String, String> = runCatching {
     Json.parseToJsonElement(raw).jsonObject.mapNotNull { (k, v) ->
         val hex = (v as? JsonPrimitive)?.content
-        if (k in appearanceRoles && parseThemeColor(hex) != null) k to themeHex(parseThemeColor(hex)!!) else null
+        if (k in themeRoleKeys && parseThemeColor(hex) != null) k to themeHex(parseThemeColor(hex)!!) else null
     }.toMap()
 }.getOrDefault(emptyMap())
 fun encodeThemeOverrides(values: Map<String, String>): String = buildJsonObject {
-    values.filterKeys { it in appearanceRoles }.forEach { (k, v) ->
+    values.filterKeys { it in themeRoleKeys }.forEach { (k, v) ->
         parseThemeColor(v)?.let { put(k, themeHex(it)) }
     }
 }.toString()

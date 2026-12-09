@@ -22,6 +22,7 @@ data class ThemeSnapshot(
     val typeface: Int,
     val darkColors: String,   // encoded override JSON (validated on decode)
     val lightColors: String,
+    val crt: Boolean = false, // vc119: CRT scanline/glow overlay (Neon CRT preset)
 ) {
     /** Exactly the cp_* preference keys an apply writes — nothing else. */
     fun prefValues(): Map<String, Any> = linkedMapOf(
@@ -29,6 +30,7 @@ data class ThemeSnapshot(
         "cp_light_bg" to lightBg, "cp_dark_bg" to darkBg,
         "cp_text_size" to textSize, "cp_typeface" to typeface,
         "cp_dark_colors" to darkColors, "cp_light_colors" to lightColors,
+        "cp_crt_overlay" to if (crt) 1 else 0,
     )
 }
 
@@ -57,10 +59,11 @@ private fun normalizeOverrideJson(raw: String): String =
     encodeThemeOverrides(themeOverrides(raw)).takeIf { it != "{}" } ?: ""
 
 fun themeSnapshot(appearance: Int, accent: Int, lightBg: Int, darkBg: Int,
-    textSize: Float, typeface: Int, darkColors: String, lightColors: String) = ThemeSnapshot(
+    textSize: Float, typeface: Int, darkColors: String, lightColors: String,
+    crt: Boolean = false) = ThemeSnapshot(
     appearance, accent, lightBg, darkBg,
     if (textSize.isFinite()) textSize.coerceIn(0f, 1f) else 0.5f,
-    typeface, normalizeOverrideJson(darkColors), normalizeOverrideJson(lightColors))
+    typeface, normalizeOverrideJson(darkColors), normalizeOverrideJson(lightColors), crt)
 
 /** Trim; null when the name is empty/whitespace-only; cap length. */
 fun normalizeThemeName(raw: String): String? =
@@ -91,6 +94,7 @@ fun encodeSavedThemes(themes: List<SavedTheme>): String = buildJsonObject {
                     put("light_bg", lightBg); put("dark_bg", darkBg)
                     put("text_size", textSize); put("typeface", typeface)
                     put("dark_colors", darkColors); put("light_colors", lightColors)
+                    put("crt", crt)
                 }
             }
         }
@@ -119,6 +123,7 @@ fun decodeSavedThemes(raw: String?): List<SavedTheme> {
             typeface = (o["typeface"] as? JsonPrimitive)?.intOrNull ?: 0,
             darkColors = normalizeOverrideJson((o["dark_colors"] as? JsonPrimitive)?.contentOrNull ?: ""),
             lightColors = normalizeOverrideJson((o["light_colors"] as? JsonPrimitive)?.contentOrNull ?: ""),
+            crt = (o["crt"] as? JsonPrimitive)?.booleanOrNull ?: false,
         ))
     }
 }

@@ -2,8 +2,11 @@ package com.gravol.hermesclone.ui
 
 import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -131,6 +134,10 @@ fun HermesCloneTheme(prefs: ClonePrefs = ClonePrefs(), content: @Composable () -
             inverseSurface = HmSurface, inverseOnSurface = HmTextPrimary,
             outline = HmBorder, outlineVariant = HmBorder, error = HmDanger,
         )
-        MaterialTheme(colorScheme = colors, typography = type, content = content)
+        Box(Modifier.fillMaxSize()) {
+            MaterialTheme(colorScheme = colors, typography = type, content = content)
+            // vc119: CRT scanline/glow overlay for the Neon CRT preset (touch-transparent).
+            if (prefs.crtOverlay) CrtOverlay(Modifier.matchParentSize())
+        }
     }
 }
