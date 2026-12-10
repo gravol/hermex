@@ -25,6 +25,7 @@ import com.gravol.hermesclone.model.PendingAttach
 import com.gravol.hermesclone.model.PendingSrq
 import com.gravol.hermesclone.model.ProfileInfo
 import com.gravol.hermesclone.model.ToolCard
+import com.gravol.hermesclone.util.HeapTrace
 import com.gravol.hermesclone.util.MemoryNotes
 import com.gravol.hermesclone.model.SavedGateway
 import com.gravol.hermesclone.model.SessionRow
@@ -974,10 +975,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val prev = Thread.getDefaultUncaughtExceptionHandler()
             Thread.setDefaultUncaughtExceptionHandler { t, e ->
                 runCatching {
+                    // vc137: append the heap ring so the next OOM shows WHAT filled the
+                    // heap, not just where the last allocation died.
                     File(crashDir, "crash-${System.currentTimeMillis()}.txt")
-                        .writeText("thread=${t.name}\n${e.stackTraceToString()}")
+                        .writeText("thread=${t.name}\n${e.stackTraceToString()}" +
+                            "\n\n===== HEAP TRACE (vc137) =====\n${HeapTrace.dumpText()}")
                 }
                 prev?.uncaughtException(t, e)
+            }
+        }
+        // vc137: heap ring sampler — 30s cadence; crash file + Debug export dump it.
+        viewModelScope.launch {
+            while (true) {
+                val st = _state.value
+                HeapTrace.sample("phase=${st.phase} msgs=${st.chat.messages.size} " +
+                    "stream=${st.chat.streaming != null} working=${st.working.size}")
+                kotlinx.coroutines.delay(30_000)
             }
         }
         _state.update { it.copy(gateways = loadGateways()) }
@@ -3336,6 +3349,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 appendLine("profiles=${st.profiles.map { it.name }}")
                 appendLine("working=${st.working.sorted()}")
                 appendLine("workingSince=${st.workingSince.entries.joinToString { "${it.key}+${(System.currentTimeMillis() - it.value) / 1000}s" }}")
+                // vc137: heap ring — what the heap looked like over the last ~30 min.
+                appendLine("heapTrace:")
+                HeapTrace.dump(60).forEach { appendLine("  $it") }
                 appendLine("selectedProfile=${st.selectedProfile} query='${st.query}'")
                 appendLine("groups=" + st.groups.entries.joinToString { "${it.key}:${it.value.sessions.size}rows" })
                 appendLine("chat=${st.chat.longId ?: st.chat.shortId ?: "-"} model=${st.chat.model} provider=${st.chat.provider} msgs=${st.chat.messages.size} streaming=${st.chat.streaming != null}")

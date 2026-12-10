@@ -764,7 +764,13 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
                     val s = chat.streaming
                     if (s != null) {
                         item(key = "streaming") {
-                            MessageRow(s,
+                            // vc137: TAIL-CAP the live row. OOM trace 2026-12-10 11:49 (export
+                            // hermex-debug-123341 WS log: reasoning.delta x614 in 1s) showed each
+                            // coalesced flush re-parses + re-lays-out the WHOLE growing row — O(n^2)
+                            // churn + a multi-MB live AnnotatedString blew the 256MB heap. Render
+                            // only the tail (line-boundary aligned); full text lands at
+                            // message.complete via the server refetch. Silent, per Jeff.
+                            MessageRow(s.liveTail(),
                                 showTools = effPrefs.showToolCalls,
                                 showThinking = effPrefs.showThinking,
                                 chatStyle = st.clonePrefs.chatStyle,
@@ -1745,6 +1751,24 @@ private fun LinkPreviewCard(url: String, onOpen: (String) -> Unit) {
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
+}
+
+// vc137: live-row tail cap. See the OOM note at the "streaming" item call site.
+// Only the LIVE row is capped; committed rows render in full (history is bounded
+// separately). Cut is line-boundary aligned so a half-line fence/table header at
+// the window's top edge doesn't mis-parse the whole visible tail.
+const val LIVE_TAIL_CHARS = 8_000
+
+fun ChatMsg.liveTail(tail: Int = LIVE_TAIL_CHARS): ChatMsg {
+    if (!streaming) return this
+    if (content.length <= tail && reasoning.length <= tail) return this
+    fun cut(s: String): String {
+        if (s.length <= tail) return s
+        val start = s.length - tail
+        val nl = s.indexOf('\n', start)
+        return if (nl in 0 until s.length) s.substring(nl + 1) else s.substring(start)
+    }
+    return copy(content = cut(content), reasoning = cut(reasoning))
 }
 
 @Composable
