@@ -1405,6 +1405,18 @@ private fun ClarifyBody(vm: AppViewModel, srq: PendingSrq) {
 }
 
 
+// vc135: compiled once at class load. MdText runs on every streaming flush
+// recomposition and used to construct these per LINE — on a long reply that was
+// thousands of Regex constructions per second during dense delta bursts (input
+// ANR, 2026-12-10 trace: Recomposer.performRecompose → MessageRow → MdText).
+private val RE_FENCE_LANG = Regex("[a-zA-Z0-9+#-]*")
+private val RE_HEADING_FULL = Regex("^(#{1,6})\\s+(.*)$")
+private val RE_LIST_ITEM_STRIP = Regex("^([-*+]|\\d+[.)])\\s+")
+private val RE_HEADING_PREFIX = Regex("^(#{1,6})\\s+")
+private val RE_TABLE_SEP_CELL = Regex(":?-{2,}:?")
+private val RE_BULLET_MARKER = Regex("^[-*+]\\s+")
+private val RE_NUMBER_MARKER = Regex("^(\\d+)[.)]\\s+")
+
 /** Minimal markdown: fenced ``` blocks, **bold**, `inline code`, and — vc49 —
  *  pipe tables rendered as rounded cards (header #131331 / body #070727, centered
  *  columns) instead of raw pipe text (shot official49-chat-scroll2.png). */
@@ -1416,7 +1428,7 @@ private fun MdText(raw: String, onUrl: (String) -> Unit = {}, onUrlLong: (String
             if (i % 2 == 1) {
                 // fenced code block — first line may be the language tag
                 val lines = block.lines()
-                val code = if (lines.firstOrNull()?.matches(Regex("[a-zA-Z0-9+#-]*")) == true)
+                val code = if (lines.firstOrNull()?.matches(RE_FENCE_LANG) == true)
                     lines.drop(1).joinToString("\n") else block.trim()
                 Box(
                     Modifier
@@ -1447,7 +1459,7 @@ private fun MdText(raw: String, onUrl: (String) -> Unit = {}, onUrlLong: (String
                     }
                     if (l.isBlank()) { j++; continue }
                     // markdown heading (# … ######): strip markers, render bold+larger
-                    val h = Regex("^(#{1,6})\\s+(.*)$").find(l)
+                    val h = RE_HEADING_FULL.find(l)
                     if (h != null) {
                         val level = h.groupValues[1].length
                         LinkableText(inlineMd(h.groupValues[2]), onUrl, onUrlLong, color = HmTextPrimary,
@@ -1465,7 +1477,7 @@ private fun MdText(raw: String, onUrl: (String) -> Unit = {}, onUrlLong: (String
                         var k = j
                         while (k < lines.size) {
                             val m = listMarker(lines[k].trim()) ?: break
-                            items.add(m to lines[k].trim().replaceFirst(Regex("^([-*+]|\\d+[.)])\\s+"), ""))
+                            items.add(m to lines[k].trim().replaceFirst(RE_LIST_ITEM_STRIP, ""))
                             k++
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1488,7 +1500,7 @@ private fun MdText(raw: String, onUrl: (String) -> Unit = {}, onUrlLong: (String
                     while (k < lines.size) {
                         val pl = lines[k].trim()
                         if (pl.isBlank() || listMarker(pl) != null ||
-                            Regex("^(#{1,6})\\s+").matches(pl) || pl.startsWith("|")) break
+                            RE_HEADING_PREFIX.matches(pl) || pl.startsWith("|")) break
                         if (para.isNotEmpty()) para.append('\n')
                         para.append(pl)
                         k++
@@ -1506,7 +1518,7 @@ private fun MdText(raw: String, onUrl: (String) -> Unit = {}, onUrlLong: (String
 
 private fun isTableSep(line: String): Boolean =
     line.startsWith("|") && line.endsWith("|") &&
-        line.trim('|').split('|').all { it.trim().matches(Regex(":?-{2,}:?")) }
+        line.trim('|').split('|').all { it.trim().matches(RE_TABLE_SEP_CELL) }
 
 /** vc67: downsample attachment bytes to ~300px for the composer chip thumbnail. */
 private fun decodeThumbBitmap(bytes: ByteArray): androidx.compose.ui.graphics.ImageBitmap? =
@@ -1547,8 +1559,8 @@ private fun TableCard(header: List<String>, body: List<List<String>>) {
 
 /** vc118: list marker for a line — "•" for -,*,+ bullets, "N." for numbered runs. */
 private fun listMarker(line: String): String? {
-    if (Regex("^[-*+]\\s+").containsMatchIn(line)) return "•"
-    val n = Regex("^(\\d+)[.)]\\s+").find(line) ?: return null
+    if (RE_BULLET_MARKER.containsMatchIn(line)) return "•"
+    val n = RE_NUMBER_MARKER.find(line) ?: return null
     return n.groupValues[1] + "."
 }
 

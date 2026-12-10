@@ -388,6 +388,53 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var streamTurnId: String? = null
     private var streamSeg = 0
     private var streamSegOffset = 0L
+    // vc135: delta coalescing (ANR fix, trace 2026-12-10 08:30). message.delta /
+    // reasoning.delta arrive ~20ms apart; each _state.update recomposed the live
+    // row and MdText re-parsed the WHOLE reply (per-line Regex churn), so dense
+    // bursts saturated the main thread and input dispatch timed out (ANR).
+    // Deltas now land in a buffer; a single 100ms ticker pushes them to state.
+    // Every boundary that reads/commits the live row (message.start settle,
+    // tool.start commit, message.interim seal, message.complete) force-flushes
+    // first, so committed rows and segment offsets stay byte-identical.
+    // Revert: git revert the vc135 commit.
+    private val pendingText = StringBuilder()
+    private val pendingReasoning = StringBuilder()
+    // deltas arrive on the OkHttp WS reader thread; the flush ticker runs on main —
+    // both touch the buffers, so guard with one lock.
+    private val streamBufLock = Any()
+    private var streamFlushJob: Job? = null
+    private fun scheduleStreamFlush() {
+        if (streamFlushJob?.isActive == true) return
+        streamFlushJob = viewModelScope.launch {
+            delay(100)
+            flushStreamDeltas()
+        }
+    }
+    private fun flushStreamDeltas() {
+        streamFlushJob?.cancel()
+        streamFlushJob = null
+        val t: String; val r: String
+        synchronized(streamBufLock) {
+            t = pendingText.toString(); pendingText.setLength(0)
+            r = pendingReasoning.toString(); pendingReasoning.setLength(0)
+        }
+        if (t.isEmpty() && r.isEmpty()) return
+        _state.update { st ->
+            val s = st.chat.streaming ?: ChatMsg("s${System.nanoTime()}", "assistant", "", streaming = true)
+            st.copy(chat = st.chat.copy(streaming = s.copy(
+                content = s.content + t,
+                reasoning = s.reasoning + r,
+            )))
+        }
+    }
+    private fun resetStreamBuffers() {
+        streamFlushJob?.cancel()
+        streamFlushJob = null
+        synchronized(streamBufLock) {
+            pendingText.setLength(0)
+            pendingReasoning.setLength(0)
+        }
+    }
     // short live id -> long REST id, learned from session.active_list session_key (VERIFIED 2026-11-24)
     private val liveIdMap = java.util.concurrent.ConcurrentHashMap<String, String>()
     // per-session last event seq (VERIFIED: session.events.since takes {session_id:<short>, last_seen:<seq>})
@@ -2855,6 +2902,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun openChat(row: SessionRow, profile: String, shortId: String? = null, agentLanding: Boolean = false) {
         streamTurnId = null; streamSeg = 0; streamSegOffset = 0L // vc131: fresh turn identity
+        resetStreamBuffers() // vc135: drop any buffered deltas from the previous chat
         _state.update {
             it.copy(chat = ChatState(
                 open = true, longId = row.id, profile = profile,
@@ -2945,6 +2993,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun closeChat() {
         val closing = _state.value.chat.longId
         streamTurnId = null; streamSeg = 0; streamSegOffset = 0L // vc131: fresh turn identity
+        resetStreamBuffers() // vc135: drop any buffered deltas — they belong to the closing chat
         _state.update { it.copy(chat = ChatState()) }
         WatchedChat.onChatClose(closing) // vc101: clear only if this was the watched chat
     }
@@ -3964,19 +4013,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // new turn: don't settle the live row and open a duplicate.
                 val startTurn = (pl?.get("turn_id") as? JsonPrimitive)?.contentOrNull
                 val reSent = startTurn != null && startTurn == streamTurnId && _state.value.chat.streaming != null
-                if (!reSent) _state.update { st ->
-                    val turn = startTurn ?: "${System.nanoTime()}"
-                    // vc100: settle any leftover streaming row before opening the next turn's
-                    val prev = st.chat.streaming
-                    val settled = if (prev != null && (prev.content.isNotEmpty() || prev.reasoning.isNotEmpty()))
-                        st.chat.messages + prev.copy(streaming = false) else st.chat.messages
-                    st.copy(chat = st.chat.copy(
-                        messages = settled,
-                        streaming = ChatMsg("s${turn}", "assistant", "", streaming = true,
-                            ts = System.currentTimeMillis() / 1000),
-                        spinner = "", running = true, error = null,
-                        workingSinceMs = System.currentTimeMillis(),
-                    ))
+                if (!reSent) {
+                    flushStreamDeltas() // vc135: settle boundary — previous live row must carry its deltas
+                    _state.update { st ->
+                        val turn = startTurn ?: "${System.nanoTime()}"
+                        // vc100: settle any leftover streaming row before opening the next turn's
+                        val prev = st.chat.streaming
+                        val settled = if (prev != null && (prev.content.isNotEmpty() || prev.reasoning.isNotEmpty()))
+                            st.chat.messages + prev.copy(streaming = false) else st.chat.messages
+                        st.copy(chat = st.chat.copy(
+                            messages = settled,
+                            streaming = ChatMsg("s${turn}", "assistant", "", streaming = true,
+                                ts = System.currentTimeMillis() / 1000),
+                            spinner = "", running = true, error = null,
+                            workingSinceMs = System.currentTimeMillis(),
+                        ))
+                    }
                 }
                 streamTurnId = startTurn
                 streamSeg = 0
@@ -3988,12 +4040,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             "reasoning.delta" -> {
                 val t = (pl?.get("text") as? JsonPrimitive)?.contentOrNull ?: ""
-                _state.update { st ->
-                    val s = st.chat.streaming ?: ChatMsg("s${System.nanoTime()}", "assistant", "", streaming = true)
-                    st.copy(chat = st.chat.copy(streaming = s.copy(reasoning = s.reasoning + t)))
-                }
+                if (t.isNotEmpty()) { pendingReasoning.append(t); scheduleStreamFlush() }
             }
             "tool.start" -> {
+                flushStreamDeltas() // vc135: commit boundary — live row must carry every delta
                 val card = ToolCard(
                     toolId = (pl?.get("tool_id") as? JsonPrimitive)?.contentOrNull ?: "t${System.nanoTime()}",
                     name = (pl?.get("name") as? JsonPrimitive)?.contentOrNull ?: "?",
@@ -4054,10 +4104,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 if (t == null) return // segment boundary marker — no text to append
                 streamSegOffset += t.length // Kotlin String.length IS UTF-16 code units
-                _state.update { st ->
-                    val s = st.chat.streaming ?: ChatMsg("s${System.nanoTime()}", "assistant", "", streaming = true)
-                    st.copy(chat = st.chat.copy(streaming = s.copy(content = s.content + t)))
-                }
+                synchronized(streamBufLock) { pendingText.append(t) } // vc135: buffered, flushed ≤100ms
+                scheduleStreamFlush()
             }
             "message.interim" -> {
                 // vc131: interim commentary (text beside tool calls) sealed as its own segment.
@@ -4068,6 +4116,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val iText = (pl?.get("text") as? JsonPrimitive)?.contentOrNull
                 val streamed = (pl?.get("already_streamed") as? JsonPrimitive)?.booleanOrNull == true
                 if (iTurn != null && streamTurnId != null && iTurn != streamTurnId) return
+                flushStreamDeltas() // vc135: seal boundary — buffered deltas precede the interim text
                 if (iSeg != null) {
                     if (iSeg < streamSeg) return // re-sent seal of a closed segment
                     streamSeg = iSeg + 1 // next delta opens the following segment
@@ -4081,6 +4130,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             "message.complete" -> {
                 val finalText = (pl?.get("text") as? JsonPrimitive)?.contentOrNull
+                flushStreamDeltas() // vc135: settle boundary — fallback content needs buffered deltas
                 val usage = pl?.get("usage") as? JsonObject
                 val line = usage?.let { u ->
                     val m = (u["model"] as? JsonPrimitive)?.contentOrNull ?: ""

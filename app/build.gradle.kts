@@ -14,8 +14,8 @@ android {
         applicationId = "com.gravol.hermesclone"
         minSdk = 26
         targetSdk = 35
-        versionCode = 134
-        versionName = "0.5.84-profileguard"
+        versionCode = 135
+        versionName = "0.5.85-deltacoalesce"
     }
 
 
