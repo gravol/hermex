@@ -432,6 +432,12 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
     // lastKey in the key set: a resync can REPLACE the list with the SAME size (window
     // slides: oldest item out, newest in) — size-only keys miss that, the LazyColumn keeps
     // the old index and the view freezes mid-list (VERIFIED via resync logging 2026-11-27).
+    // vc132: the 60ms debounce (vc55b) never lands during DENSE delta bursts — reasoning
+    // deltas arrive faster than 60ms apart, so every restart cancelled the pending pin and
+    // the view stayed frozen mid-thought until a gap arrived (tool response / new thought;
+    // Jeff 2026-12-10). Keep the debounce for the cancel-race, but allow a re-pin at most
+    // every PIN_RATE_MS while the burst continues: follow advances ~3x/sec instead of stalling.
+    var lastPinAt by remember { mutableLongStateOf(0L) }
     LaunchedEffect(chat.messages.size, streamLen, chat.messages.lastOrNull()?.key) {
         // vc55b: the follow effect RESTARTS on every stream delta (streamLen is a key), and
         // deltas arrive every ~20ms — scrollToItem is a suspend scroll that gets cancelled by
@@ -441,6 +447,9 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
         delay(60)
         val ti = listState.layoutInfo.totalItemsCount
         if (ti == 0 || !wasAtBottom) return@LaunchedEffect
+        val now = System.currentTimeMillis()
+        if (now - lastPinAt < 350) return@LaunchedEffect
+        lastPinAt = now
         listState.scrollToItem(ti - 1, 10_000_000)
         val li = listState.layoutInfo
         val lv = li.visibleItemsInfo
