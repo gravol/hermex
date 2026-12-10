@@ -3106,6 +3106,45 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     com.gravol.hermesclone.util.SlashCommands.helpMarkdown(cat)
                 else "```\nCommand catalog unavailable.\n```"))
             }
+            // vc129: /stop and /reset have no gateway slash handler (stop is only an
+            // escape-hatch flag in _ESCAPE_HATCHES; reset is a session MUTATION, not a
+            // catalog command), so the catalog gate below refuses both as unknown.
+            // Wire them to the primitives that do exist: /stop -> the fenced interrupt
+            // behind the Stop button; /reset -> session.mutate operation=reset with the
+            // revision/generation fence, then re-resume the session so the UI shows the
+            // cleared transcript.
+            "stop" -> {
+                appendRows(pill())
+                stopTurn()
+            }
+            "reset" -> viewModelScope.launch {
+                val short = chat.shortId
+                val w = ws
+                if (short == null || w?.isOpen != true) {
+                    appendRows(pill(), out("```\nNo active session — nothing to reset.\n```"))
+                    return@launch
+                }
+                val res = runCatching {
+                    val c = client ?: error("gateway not connected")
+                    val fence = c.mutationFence(short, chat.profile)
+                        ?: error("session revision unavailable; reopen the chat")
+                    w.rpc("session.mutate", buildJsonObject {
+                        put("session_id", short)
+                        put("profile", chat.profile)
+                        put("request_id", java.util.UUID.randomUUID().toString())
+                        put("expected_revision", fence.first)
+                        put("expected_generation", fence.second)
+                        put("operation", "reset")
+                        putJsonObject("payload") {}
+                    })
+                }
+                res.onSuccess {
+                    appendRows(pill(), out("```\nSession context reset.\n```"))
+                    openChatById(chat.longId, chat.profile, null)
+                }.onFailure { e ->
+                    appendRows(pill(), out("```\nReset failed: ${e.message}\n```"))
+                }
+            }
             // vc62: EVERY other catalog command now works like the official app —
             // VERIFIED from official smali (vei.smali: "slash.exec"+"command.dispatch")
             // and live /context capture 2026-11-28: official sends slash.exec
