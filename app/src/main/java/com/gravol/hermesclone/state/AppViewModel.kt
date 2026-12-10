@@ -2461,11 +2461,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val w = ws
             if (w == null) { delay(2000); continue }
             val transcript = runCatching {
-                val res = w.rpc("voice.transcribe", buildJsonObject {
-                    put("audio_base64", android.util.Base64.encodeToString(wav, android.util.Base64.NO_WRAP))
-                    put("format", "wav")
-                }, timeoutMs = 60_000)
-                (res as? JsonObject)?.get("transcript")?.jsonPrimitive?.contentOrNull.orEmpty()
+                // vc128: the 2026-12-10 gateway update removed the `voice.transcribe`
+                // RPC; transcription now rides POST /api/audio/transcribe (GatewayClient).
+                client?.transcribeAudio(wav, _state.value.chat.profile).orEmpty()
             }.getOrElse { "" }
             if (liveStop) return
             if (transcript.isBlank()) {
@@ -3321,17 +3319,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             _state.update { it.copy(dictationPhase = DictationPhase.TRANSCRIBING) }
-            val w = ws
-            val result = if (w?.isOpen == true) runCatching {
-                w.rpc("voice.transcribe", buildJsonObject {
-                    put("audio_base64", android.util.Base64.encodeToString(wav, android.util.Base64.NO_WRAP))
-                    put("format", "wav")
-                }, timeoutMs = 60_000)
-            } else Result.failure<JsonElement>(IllegalStateException("offline"))
+            // vc128: voice.transcribe RPC removed by the 2026-12-10 gateway update;
+            // transcription now rides POST /api/audio/transcribe (GatewayClient).
+            val result = runCatching {
+                val c = client ?: error("offline")
+                c.transcribeAudio(wav, _state.value.chat.profile)
+            }
             _state.update { it.copy(dictationPhase = DictationPhase.IDLE, dictationSeconds = 0) }
-            result.onSuccess { res ->
-                val transcript = (res as? JsonObject)
-                    ?.get("transcript")?.jsonPrimitive?.contentOrNull.orEmpty()
+            result.onSuccess { transcript ->
                 com.gravol.hermesclone.util.DebugLog.log(
                     com.gravol.hermesclone.util.DebugLog.DICT,
                     "transcribe ok: ${transcript.length} chars")
@@ -3704,20 +3699,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Stop the running turn. VERIFIED live 2026-11-26: session.interrupt
-     *  {session_id:<short>, profile} -> {status:"interrupted"}; the turn ends with
-     *  message.complete{text:""} shortly after. (session.stop/cancel/abort also answer
-     *  with result:null on this backend — session.interrupt is the one that acts.) */
+    /** Stop the running turn. vc128: the gateway fences session.interrupt by
+     *  execution_generation (authority.interrupt raises stale_generation on mismatch),
+     *  so read the live fence from mutation-snapshot and pass it. A refusal means the
+     *  fence raced a commit — retry once with a fresh one. Failures surface instead
+     *  of vanishing into runCatching. (Pre-vc128: bare {session_id, profile} with no
+     *  generation was refused stale_generation and Stop silently did nothing.) */
     fun stopTurn() {
         val chat = _state.value.chat
         val w = ws ?: return
         val short = chat.shortId ?: return
         viewModelScope.launch {
-            runCatching {
-                w.rpc("session.interrupt", buildJsonObject {
-                    put("session_id", short); put("profile", chat.profile)
-                })
+            var lastError: String? = null
+            repeat(2) {
+                val fence = runCatching { client?.mutationFence(short, chat.profile) }.getOrNull()
+                lastError = runCatching {
+                    w.rpc("session.interrupt", buildJsonObject {
+                        put("session_id", short); put("profile", chat.profile)
+                        if (fence != null) put("execution_generation", fence.second)
+                    })
+                    null
+                }.exceptionOrNull()?.message
+                if (lastError == null) return@launch
             }
+            _state.update { it.copy(chat = it.chat.copy(error = "Stop failed: $lastError")) }
         }
     }
 

@@ -23,6 +23,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
@@ -412,6 +413,41 @@ class GatewayClient(rawBaseUrl: String) {
             val rev = (snap["runtime_revision"] as? JsonPrimitive)?.longOrNull ?: return@withContext null
             val gen = (snap["runtime_generation"] as? JsonPrimitive)?.longOrNull ?: return@withContext null
             rev to gen
+        }
+
+    /** POST /api/audio/transcribe — vc128: replaces the `voice.transcribe` RPC the
+     *  2026-12-10 gateway update removed. The dashboard serves client-direct
+     *  transcription here: {data_url, mime_type, profile} → {ok, transcript}.
+     *  Auth rides the session cookie jar like every other REST call. */
+    suspend fun transcribeAudio(wav: ByteArray, profile: String = ""): String =
+        withContext(Dispatchers.IO) {
+            val b64 = android.util.Base64.encodeToString(wav, android.util.Base64.NO_WRAP)
+            val payload = buildJsonObject {
+                put("data_url", "data:audio/wav;base64,$b64")
+                put("mime_type", "audio/wav")
+                if (profile.isNotBlank()) put("profile", profile)
+            }.toString()
+            val req = Request.Builder()
+                .url("$baseUrl/api/audio/transcribe")
+                .post(payload.toRequestBody("application/json".toMediaType()))
+                .build()
+            runCatching {
+                http.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        com.gravol.hermesclone.util.DebugLog.log(
+                            com.gravol.hermesclone.util.DebugLog.DICT,
+                            "transcribe HTTP ${resp.code}")
+                    }
+                    val obj = resp.body?.bytes()?.toString(Charsets.UTF_8)
+                        ?.let { json.parseToJsonElement(it) } as? JsonObject
+                    obj?.get("transcript")?.jsonPrimitive?.contentOrNull.orEmpty()
+                }
+            }.getOrElse { e ->
+                com.gravol.hermesclone.util.DebugLog.log(
+                    com.gravol.hermesclone.util.DebugLog.DICT,
+                    "transcribe EX ${e::class.simpleName}: ${e.message}")
+                ""
+            }
         }
 
     /** GET /api/media?path= — gateway allowlisted image bytes (thumbnails). */
