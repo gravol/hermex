@@ -267,7 +267,10 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
                 val tools = run.flatMap { it.tools }
                 if (tools.isNotEmpty() && run.size > 1 && run.none { it.streaming }) {
                     val anchor = run.first().key
-                    val hidden = run.dropLast(1).filter { it.content.isNotEmpty() }
+                    // vc124: reasoning-only segments count as hidden content too —
+                    // Jeff 2026-12-09: previous thinking blocks must stay reachable
+                    // inside the expanded fold, not be dropped from it.
+                    val hidden = run.dropLast(1).filter { it.content.isNotEmpty() || it.reasoning.isNotEmpty() }
                     val userTs = msgs.getOrNull(i - 1)?.takeIf { it.role == "user" }?.ts
                     val endTs = run.last().ts
                     // ChatMsg.ts is EPOCH SECONDS (server float timestamps parsed
@@ -1851,7 +1854,7 @@ private fun MessageRow(
         if (showTools && (turnTools.isNotEmpty() || msg.tools.isNotEmpty())) {
             TurnPill(if (turnTools.isNotEmpty()) turnTools else msg.tools,
                 key = msg.key, defaultExpanded = defaultExpandTurn, durationSec = turnDurationSec,
-                hiddenMsgs = turnHidden, onUrl = onUrl, onUrlLong = onUrlLong,
+                hiddenMsgs = turnHidden, showThinking = showThinking, onUrl = onUrl, onUrlLong = onUrlLong,
                 modifier = Modifier.padding(bottom = 6.dp))
         }
         // vc79: streamReplies=Off → the growing answer is not painted until the turn
@@ -1982,6 +1985,7 @@ private fun userStamp(epochSec: Long): String =
 @Composable
 private fun TurnPill(tools: List<ToolCard>, key: String, defaultExpanded: Boolean = false,
                      durationSec: Int? = null, hiddenMsgs: List<ChatMsg> = emptyList(),
+                     showThinking: Boolean = true,
                      onUrl: (String) -> Unit = {}, onUrlLong: (String) -> Unit = onUrl,
                      modifier: Modifier = Modifier) {
     var expanded by remember(key) { mutableStateOf(defaultExpanded) }
@@ -2029,7 +2033,9 @@ private fun TurnPill(tools: List<ToolCard>, key: String, defaultExpanded: Boolea
             if (!pill) HorizontalDivider(color = HmBorder.copy(alpha = 0.35f), thickness = 1.dp)
             AnimatedVisibility(visible = expanded) {
                 Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
-                    hiddenMsgs.forEach { SelectionContainer { MdText(it.content, onUrl, onUrlLong) } }
+                    // vc124: hidden segments keep their Thought blocks — Jeff
+                    // 2026-12-09: previous thinking must stay reachable in app.
+                    hiddenMsgs.forEach { HiddenTurnMsg(it, showThinking, onUrl, onUrlLong) }
                 }
             }
         }
@@ -2081,8 +2087,47 @@ private fun TurnPill(tools: List<ToolCard>, key: String, defaultExpanded: Boolea
         AnimatedVisibility(visible = expanded) {
             Column(Modifier.padding(top = 8.dp, start = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 tools.forEach { ToolPill(it) }
-                hiddenMsgs.forEach { SelectionContainer { MdText(it.content, onUrl, onUrlLong) } }
+                // vc124: Thought blocks survive the fold (see vc81 variant above).
+                hiddenMsgs.forEach { HiddenTurnMsg(it, showThinking, onUrl, onUrlLong) }
             }
+        }
+    }
+}
+
+/** vc124: one hidden segment inside an expanded turn fold — its Thought block
+ *  (collapsed by default, tap to open, same look as the inline Thought row)
+ *  followed by its message body. Reasoning-only segments render just the Thought.
+ *  `showThinking=false` hides the Thought block but keeps the body. */
+@Composable
+private fun HiddenTurnMsg(msg: ChatMsg, showThinking: Boolean,
+                          onUrl: (String) -> Unit, onUrlLong: (String) -> Unit) {
+    Column(Modifier.fillMaxWidth()) {
+        if (showThinking && msg.reasoning.isNotBlank()) {
+            var open by remember(msg.key) { mutableStateOf(false) }
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                    .clickable { open = !open },
+            ) {
+                Row(
+                    Modifier.padding(vertical = 4.dp, horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        contentDescription = null, tint = HmTextMuted, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Thought", color = HmTextMuted, fontSize = 13.sp)
+                }
+                AnimatedVisibility(visible = open) {
+                    Text(
+                        msg.reasoning,
+                        color = HmTextMuted, fontSize = 12.sp, fontStyle = FontStyle.Italic,
+                        modifier = Modifier.padding(start = 20.dp, bottom = 4.dp),
+                    )
+                }
+            }
+        }
+        if (msg.content.isNotEmpty()) {
+            SelectionContainer { MdText(msg.content, onUrl, onUrlLong) }
         }
     }
 }
