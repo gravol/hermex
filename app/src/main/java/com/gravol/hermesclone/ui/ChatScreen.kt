@@ -26,6 +26,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -2492,10 +2496,18 @@ private fun ChatComposer(
             lastR = r; lastC = c
         }
     }
+    // vc138: edge-to-edge composer sat flush in the screen's rounded corners / gesture
+    // area when the keyboard is down. Lift the bar by the nav inset + a small margin in
+    // that case; with the keyboard up, imePadding already clears everything (no double lift).
+    val __density = LocalDensity.current
+    val __imeBottomPx = WindowInsets.ime.getBottom(__density)
+    val __liftPx = if (__imeBottomPx > 0) 0 else
+        WindowInsets.navigationBars.getBottom(__density) + with(__density) { 12.dp.roundToPx() }
     Column(
         Modifier.fillMaxWidth().imePadding().background(HmBackground)
             .onSizeChanged { onBarHeight(it.height); barHPx = it.height; barWPx = it.width }
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .padding(horizontal = 10.dp, vertical = 8.dp)
+            .padding(bottom = with(__density) { __liftPx.toDp() }),
     ) {
         // vc52: "+" opens the official 6-row attach popup card above the composer
         // (off-v50-attachmenu.png: Camera / Scan Document / Photo Library / Files /
