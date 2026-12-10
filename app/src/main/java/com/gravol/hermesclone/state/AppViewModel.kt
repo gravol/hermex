@@ -3883,6 +3883,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { it.copy(chat = it.chat.copy(sending = false, error = e.message)) }
                 return@launch
             }
+            // vc127: the rewind guard set sending=true above; sendPrompt() silently
+            // returns while sending==true, so vc126's Regenerate cleared the transcript
+            // and never re-submitted. Release the guard once the mutate has landed.
+            _state.update { it.copy(chat = it.chat.copy(sending = false)) }
             sendPrompt(lastUser.content)
         }
     }
