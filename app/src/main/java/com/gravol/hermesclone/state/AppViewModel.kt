@@ -98,6 +98,7 @@ data class ClonePrefs(
     val lightBg: Int = 0,
     val darkBg: Int = 0,
     val textSize: Float = 0.5f,
+    val uiScale: Float = 1.0f,   // vc139: global UI scale (density multiplier), 0.8-1.4
     val typeface: Int = 0,
     val darkColors: String = "",
     val lightColors: String = "",
@@ -535,6 +536,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             lightBg = p.getInt("cp_light_bg", 0),
             darkBg = p.getInt("cp_dark_bg", 0),
             textSize = p.getFloat("cp_text_size", 0.5f),
+            uiScale = p.getFloat("cp_ui_scale", 1.0f),
             typeface = p.getInt("cp_typeface", 0),
             darkColors = p.getString("cp_dark_colors", "") ?: "",
             lightColors = p.getString("cp_light_colors", "") ?: "",
@@ -579,6 +581,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 "light_bg" -> c.copy(lightBg = value as Int)
                 "dark_bg" -> c.copy(darkBg = value as Int)
                 "text_size" -> c.copy(textSize = value as Float)
+                "ui_scale" -> c.copy(uiScale = value as Float)
                 "typeface" -> c.copy(typeface = value as Int)
                 "dark_colors" -> c.copy(darkColors = value as String)
                 "light_colors" -> c.copy(lightColors = value as String)
@@ -654,12 +657,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun resetAppearance(officialDark: Boolean = false) {
         localPrefs.edit().putInt("cp_appearance", if (officialDark) 2 else 0)
             .putInt("cp_accent", 0).putInt("cp_light_bg", 0).putInt("cp_dark_bg", 0)
-            .putInt("cp_typeface", 0).putFloat("cp_text_size", 0.5f)
+            .putInt("cp_typeface", 0).putFloat("cp_text_size", 0.5f).putFloat("cp_ui_scale", 1.0f)
             .putString("cp_dark_colors", "").putString("cp_light_colors", "")
             .putInt("cp_crt_overlay", 0).apply()
         _state.update { it.copy(clonePrefs = it.clonePrefs.copy(
             appearance = if (officialDark) 2 else 0, accent = 0, lightBg = 0, darkBg = 0,
-            typeface = 0, textSize = 0.5f, darkColors = "", lightColors = "", crtOverlay = false)) }
+            typeface = 0, textSize = 0.5f, uiScale = 1.0f, darkColors = "", lightColors = "", crtOverlay = false)) }
     }
 
     // ---- vc76: Saved Themes (device-local, versioned, appearance dimensions only) ----

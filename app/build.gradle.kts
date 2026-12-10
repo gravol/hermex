@@ -14,8 +14,8 @@ android {
         applicationId = "com.gravol.hermesclone"
         minSdk = 26
         targetSdk = 35
-        versionCode = 138
-        versionName = "0.5.88-composer-lift"
+        versionCode = 139
+        versionName = "0.5.89-uiscale"
     }
 
 

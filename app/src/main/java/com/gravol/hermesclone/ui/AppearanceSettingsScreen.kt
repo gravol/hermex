@@ -139,6 +139,20 @@ internal fun AppearanceSettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
                     Text("130%", color = HmTextMuted, fontSize = 11.sp)
                 }
             }
+            SubSectionHeader("UI scale")
+            SettingCard {
+                Text("${(cp.uiScale * 100).toInt()}% · scales boxes, icons and text together; device-only, does not touch Android settings",
+                    color = HmTextMuted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                Slider(value = cp.uiScale.coerceIn(0.8f, 1.4f),
+                    onValueChange = { vm.setClonePref("ui_scale", it) },
+                    valueRange = 0.8f..1.4f, steps = 12,
+                    modifier = Modifier.padding(horizontal = 16.dp).semantics { contentDescription = "UI scale" })
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("80%", color = HmTextMuted, fontSize = 11.sp)
+                    TextButton(onClick = { vm.setClonePref("ui_scale", 1.0f) }) { Text("100%") }
+                    Text("140%", color = HmTextMuted, fontSize = 11.sp)
+                }
+            }
             SubSectionHeader("Shapes & layout")
             Text("Chat surface geometry — every element is a live knob; open chats update " +
                 "immediately (the preview above mirrors bubble corners). \"March to Nous\" matches the official app.",

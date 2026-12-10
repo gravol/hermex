@@ -73,6 +73,10 @@ fun isDarkAppearance(mode: Int, systemDark: Boolean): Boolean = when (mode) {
 fun appearanceScale(value: Float): Float =
     1.0f + ((if (value.isFinite()) value else 0.5f).coerceIn(0f, 1f) - 0.5f) * 0.6f
 
+/** vc139: global UI scale = density multiplier applied on top of the device density. */
+fun uiScaleFactor(value: Float): Float =
+    if (value.isFinite()) value.coerceIn(0.8f, 1.4f) else 1.0f
+
 fun resolvePalette(dark: Boolean, accentIndex: Int = 0, backgroundIndex: Int = 0, overrides: String = ""): AppPalette {
     val normalizedAccent = accentIndex.takeIf { it in appearanceAccents.indices } ?: 0
     val chosen = appearanceAccents[normalizedAccent]

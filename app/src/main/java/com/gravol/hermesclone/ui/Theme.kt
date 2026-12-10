@@ -123,7 +123,8 @@ fun HermesCloneTheme(prefs: ClonePrefs = ClonePrefs(), content: @Composable () -
     val font = remember(prefs.typeface) { AppFonts.family(prefs.typeface) }
     val type = remember(font) { typography(font) }
     val oldDensity = LocalDensity.current
-    val density = Density(oldDensity.density, oldDensity.fontScale * appearanceScale(prefs.textSize))
+    val density = Density(oldDensity.density * uiScaleFactor(prefs.uiScale),
+        oldDensity.fontScale * appearanceScale(prefs.textSize))
     val view = LocalView.current
     SideEffect {
         (view.context as? Activity)?.window?.let { window ->
