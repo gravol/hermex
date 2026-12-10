@@ -826,7 +826,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             runCatching {
                 w.rpc("session.context_breakdown", buildJsonObject {
                     put("session_id", sid)
-                    put("profile", chat.profile)
+                    if (chat.profile.isNotBlank()) put("profile", chat.profile)
                 }) as? JsonObject
             }.onSuccess { res ->
                 if (res == null) return@onSuccess
@@ -1327,7 +1327,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // VERIFIED live 2026-11-24: {sessions:[{id:<short>, session_key:<long REST id>,
                 // status:"idle"|"working", ...}]} - profile param is IGNORED (global list).
                 // Only status != "idle" is live; session_key is the short<->long mapping.
-                val res = w.rpc("session.active_list", buildJsonObject { put("profile", p) })
+                val res = w.rpc("session.active_list", buildJsonObject { if (p.isNotBlank()) put("profile", p) })
                 val sessions = (res as? JsonObject)?.get("sessions") as? JsonArray ?: return@runCatching
                 for (s in sessions) {
                     val o = s as? JsonObject ?: continue
@@ -1473,7 +1473,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     runCatching {
                         (w.rpc("session.resume", buildJsonObject {
                             put("session_id", reSync.longId)
-                            put("profile", reSync.profile)
+                            if (reSync.profile.isNotBlank()) put("profile", reSync.profile)
                             put("defer_history", true)
                             put("omit_messages", true)
                             // close_on_disconnect REMOVED: forbidden by the gateway's canonical
@@ -1731,7 +1731,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             put("request_id", srqId)
             put("question_id", qid)
             put("answer", answer)
-            put("profile", profile)
+            if (profile.isNotBlank()) put("profile", profile)
         })
         val answers = clarifyAnswers.getOrPut(srqId) { java.util.concurrent.ConcurrentHashMap() }
         answers[qid] = answer
@@ -1764,7 +1764,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             runCatching {
                 w.rpc("model.options", buildJsonObject {
-                    put("profile", chat.profile)
+                    if (chat.profile.isNotBlank()) put("profile", chat.profile)
                     chat.shortId?.let { put("session_id", it) }
                 }) as? JsonObject
             }.onSuccess { res ->
@@ -2825,7 +2825,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val res = runCatching {
                 // session.create — VERIFIED params + result {session_id:<short>, stored_session_id:<long>}
                 w.rpc("session.create", buildJsonObject {
-                    put("profile", profile)
+                    if (profile.isNotBlank()) put("profile", profile)
                     put("source", "gui")
                     put("close_on_disconnect", false)
                     put("hidden", false)
@@ -2885,7 +2885,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             runCatching {
                 w.rpc("session.resume", buildJsonObject {
                     put("session_id", row.id)
-                    put("profile", profile)
+                    if (profile.isNotBlank()) put("profile", profile)
                     put("defer_history", true)
                     put("omit_messages", true)
                     // close_on_disconnect REMOVED: forbidden by the gateway's canonical
@@ -3141,7 +3141,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         ?: error("session revision unavailable; reopen the chat")
                     w.rpc("session.mutate", buildJsonObject {
                         put("session_id", short)
-                        put("profile", chat.profile)
+                        if (chat.profile.isNotBlank()) put("profile", chat.profile)
                         put("request_id", java.util.UUID.randomUUID().toString())
                         put("expected_revision", fence.first)
                         put("expected_generation", fence.second)
@@ -3507,7 +3507,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val profile = _state.value.chat.profile
             runCatching {
                 w.rpc("image.attach_bytes", buildJsonObject {
-                    put("session_id", short); put("profile", profile)
+                    put("session_id", short); if (profile.isNotBlank()) put("profile", profile)
                     put("content_base64", base64); put("filename", filename)
                 })
             }.onSuccess { res ->
@@ -3536,7 +3536,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val profile = _state.value.chat.profile
             runCatching {
                 w.rpc("pdf.attach", buildJsonObject {
-                    put("session_id", short); put("profile", profile)
+                    put("session_id", short); if (profile.isNotBlank()) put("profile", profile)
                     put("content_base64", base64); put("filename", filename)
                 })
             }.onSuccess { res ->
@@ -3563,7 +3563,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val profile = _state.value.chat.profile
             runCatching {
                 w.rpc("file.attach", buildJsonObject {
-                    put("session_id", short); put("profile", profile)
+                    put("session_id", short); if (profile.isNotBlank()) put("profile", profile)
                     put("data_url", dataUrl); put("name", name)
                 })
             }.onSuccess { res ->
@@ -3593,7 +3593,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             viewModelScope.launch {
                 runCatching {
                     w.rpc("image.detach", buildJsonObject {
-                        put("session_id", short); put("profile", profile)
+                        put("session_id", short); if (profile.isNotBlank()) put("profile", profile)
                         put("path", a.serverPath)
                     })
                 }
@@ -3653,7 +3653,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 //    session.mutate rewind first (see regenerateLastReply), then plain submit.
                 w.rpc("prompt.submit", buildJsonObject {
                     put("session_id", short)
-                    put("profile", chat.profile)
+                    if (chat.profile.isNotBlank()) put("profile", chat.profile)
                     put("text", text)
                     put("submission_id", java.util.UUID.randomUUID().toString())
                 })
@@ -3690,7 +3690,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             runCatching {
                 w.rpc("session.steer", buildJsonObject {
-                    put("session_id", short); put("profile", chat.profile); put("text", q.text)
+                    put("session_id", short); if (chat.profile.isNotBlank()) put("profile", chat.profile); put("text", q.text)
                 })
             }.onSuccess {
                 _state.update { st -> st.copy(chat = st.chat.copy(
@@ -3765,7 +3765,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val fence = runCatching { client?.mutationFence(short, chat.profile) }.getOrNull()
                 lastError = runCatching {
                     w.rpc("session.interrupt", buildJsonObject {
-                        put("session_id", short); put("profile", chat.profile)
+                        put("session_id", short); if (chat.profile.isNotBlank()) put("profile", chat.profile)
                         if (fence != null) put("execution_generation", fence.second)
                     })
                     null
@@ -3802,7 +3802,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // newest_role, emoji, author
                 w.rpc("message.react", buildJsonObject {
                     put("session_id", short)
-                    put("profile", chat.profile)
+                    if (chat.profile.isNotBlank()) put("profile", chat.profile)
                     if (msg?.rowId != null) put("row_id", msg.rowId)
                     put("newest_role", if (msg?.role == "user") "user" else "assistant")
                     put("emoji", emoji)
@@ -3871,7 +3871,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             runCatching {
                 w.rpc("session.branch", buildJsonObject {
                     put("session_id", short)
-                    put("profile", chat.profile)
+                    if (chat.profile.isNotBlank()) put("profile", chat.profile)
                     if (keepCount != null) put("count", keepCount)
                     put("idempotency_key", java.util.UUID.randomUUID().toString())
                 }) as? JsonObject
@@ -3927,7 +3927,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     ?: error("session revision unavailable; reopen the chat before regenerating")
                 w.rpc("session.mutate", buildJsonObject {
                     put("session_id", short)
-                    put("profile", chat.profile)
+                    if (chat.profile.isNotBlank()) put("profile", chat.profile)
                     put("request_id", java.util.UUID.randomUUID().toString())
                     put("expected_revision", fence.first)
                     put("expected_generation", fence.second)

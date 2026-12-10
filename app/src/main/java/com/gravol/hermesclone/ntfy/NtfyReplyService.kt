@@ -306,7 +306,7 @@ class NtfyReplyService : Service() {
         val resume = runCatching {
             ws.rpc("session.resume", buildJsonObject {
                 put("session_id", sessionId)
-                put("profile", profile)
+                if (profile.isNotBlank()) put("profile", profile)
                 put("defer_history", true)
                 put("omit_messages", true)
                 // close_on_disconnect REMOVED: the gateway's canonical resume contract
@@ -326,7 +326,7 @@ class NtfyReplyService : Service() {
         val submit = runCatching {
             ws.rpc("prompt.submit", buildJsonObject {
                 put("session_id", short)
-                put("profile", profile)
+                if (profile.isNotBlank()) put("profile", profile)
                 put("text", reply)
                 put("submission_id", java.util.UUID.randomUUID().toString())
             }, 30_000L)
