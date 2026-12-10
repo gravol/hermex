@@ -379,6 +379,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** epoch ms of the last local pin write; roster pruning skips pins younger than 3s (PATCH in flight) */
     private var lastPinWriteAt = 0L
     private var ws: WsClient? = null
+    // vc131: stream_segments identity (gateway 2026-12-10+). Every reply frame of a turn is
+    // stamped {turn_id, segment, offset} — offset counts UTF-16 units inside the CURRENT
+    // segment and resets to 0 after each message.interim seal. The old cumulative-length
+    // offset check therefore dropped every delta after the first seal (tool turns never
+    // streamed their final answer live). These track the applied identity; reset at
+    // message.start, openChat and closeChat.
+    private var streamTurnId: String? = null
+    private var streamSeg = 0
+    private var streamSegOffset = 0L
     // short live id -> long REST id, learned from session.active_list session_key (VERIFIED 2026-11-24)
     private val liveIdMap = java.util.concurrent.ConcurrentHashMap<String, String>()
     // per-session last event seq (VERIFIED: session.events.since takes {session_id:<short>, last_seen:<seq>})
@@ -2845,6 +2854,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      *   result carries session_id (SHORT live id), session_key, running, status, info{model,title,...}.
      */
     fun openChat(row: SessionRow, profile: String, shortId: String? = null, agentLanding: Boolean = false) {
+        streamTurnId = null; streamSeg = 0; streamSegOffset = 0L // vc131: fresh turn identity
         _state.update {
             it.copy(chat = ChatState(
                 open = true, longId = row.id, profile = profile,
@@ -2934,6 +2944,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun closeChat() {
         val closing = _state.value.chat.longId
+        streamTurnId = null; streamSeg = 0; streamSegOffset = 0L // vc131: fresh turn identity
         _state.update { it.copy(chat = ChatState()) }
         WatchedChat.onChatClose(closing) // vc101: clear only if this was the watched chat
     }
@@ -3947,19 +3958,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             "todo.updated" ->
                 // vc86: full task-list snapshot -> cache for the Execution sheet
                 onTodoEvent(chat.shortId ?: chat.longId, payload)
-            "message.start" -> _state.update { st ->
-                val turn = (pl?.get("turn_id") as? JsonPrimitive)?.contentOrNull ?: "${System.nanoTime()}"
-                // vc100: settle any leftover streaming row before opening the next turn's
-                val prev = st.chat.streaming
-                val settled = if (prev != null && (prev.content.isNotEmpty() || prev.reasoning.isNotEmpty()))
-                    st.chat.messages + prev.copy(streaming = false) else st.chat.messages
-                st.copy(chat = st.chat.copy(
-                    messages = settled,
-                    streaming = ChatMsg("s${turn}", "assistant", "", streaming = true,
-                        ts = System.currentTimeMillis() / 1000),
-                    spinner = "", running = true, error = null,
-                    workingSinceMs = System.currentTimeMillis(),
-                ))
+            "message.start" -> {
+                // vc131: stream_segments identity — a message.start carrying the SAME turn_id we
+                // already have is a re-sent frame of the turn we hold (replay/reconnect), not a
+                // new turn: don't settle the live row and open a duplicate.
+                val startTurn = (pl?.get("turn_id") as? JsonPrimitive)?.contentOrNull
+                val reSent = startTurn != null && startTurn == streamTurnId && _state.value.chat.streaming != null
+                if (!reSent) _state.update { st ->
+                    val turn = startTurn ?: "${System.nanoTime()}"
+                    // vc100: settle any leftover streaming row before opening the next turn's
+                    val prev = st.chat.streaming
+                    val settled = if (prev != null && (prev.content.isNotEmpty() || prev.reasoning.isNotEmpty()))
+                        st.chat.messages + prev.copy(streaming = false) else st.chat.messages
+                    st.copy(chat = st.chat.copy(
+                        messages = settled,
+                        streaming = ChatMsg("s${turn}", "assistant", "", streaming = true,
+                            ts = System.currentTimeMillis() / 1000),
+                        spinner = "", running = true, error = null,
+                        workingSinceMs = System.currentTimeMillis(),
+                    ))
+                }
+                streamTurnId = startTurn
+                streamSeg = 0
+                streamSegOffset = 0L
             }
             "thinking.delta" -> {
                 val t = (pl?.get("text") as? JsonPrimitive)?.contentOrNull ?: ""
@@ -4012,16 +4033,50 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             "message.delta" -> {
-                val t = (pl?.get("text") as? JsonPrimitive)?.contentOrNull ?: ""
-                val offset = (pl?.get("offset") as? JsonPrimitive)?.content?.toLongOrNull()
+                // vc131: segment-aware identity per stream_segments.py. The payload stamps
+                // {turn_id, segment, offset}; offset counts UTF-16 units already sent inside
+                // the CURRENT segment and resets after every interim seal — comparing it to
+                // the row's cumulative length dropped everything after the first seal.
+                val t = (pl?.get("text") as? JsonPrimitive)?.contentOrNull
+                val dTurn = (pl?.get("turn_id") as? JsonPrimitive)?.contentOrNull
+                val dSeg = (pl?.get("segment") as? JsonPrimitive)?.intOrNull
+                val dOff = (pl?.get("offset") as? JsonPrimitive)?.content?.toLongOrNull()
+                // Frame for a different turn than the one we hold (stale state after a drop)
+                if (dTurn != null && streamTurnId != null && dTurn != streamTurnId) return
+                // Segment jumped ahead (missed a seal) or fell behind (re-sent seal): resync or drop
+                if (dSeg != null) {
+                    if (dSeg > streamSeg) { streamSeg = dSeg; streamSegOffset = 0L }
+                    else if (dSeg < streamSeg) return
+                }
+                if (dOff != null) {
+                    if (dOff < streamSegOffset) return // already applied — drop the re-send
+                    if (dOff > streamSegOffset) streamSegOffset = dOff // gap: adopt, resync baseline
+                }
+                if (t == null) return // segment boundary marker — no text to append
+                streamSegOffset += t.length // Kotlin String.length IS UTF-16 code units
                 _state.update { st ->
                     val s = st.chat.streaming ?: ChatMsg("s${System.nanoTime()}", "assistant", "", streaming = true)
-                    val cur = s.content
-                    val merged = when {
-                        offset != null && offset != cur.length.toLong() -> cur // stale/dup/gap — trust nothing
-                        else -> cur + t
-                    }
-                    st.copy(chat = st.chat.copy(streaming = s.copy(content = merged)))
+                    st.copy(chat = st.chat.copy(streaming = s.copy(content = s.content + t)))
+                }
+            }
+            "message.interim" -> {
+                // vc131: interim commentary (text beside tool calls) sealed as its own segment.
+                // already_streamed=true means our deltas already carry it; false means we never
+                // saw it (joined mid-turn / muted presentation) and this seal is its only copy.
+                val iTurn = (pl?.get("turn_id") as? JsonPrimitive)?.contentOrNull
+                val iSeg = (pl?.get("segment") as? JsonPrimitive)?.intOrNull
+                val iText = (pl?.get("text") as? JsonPrimitive)?.contentOrNull
+                val streamed = (pl?.get("already_streamed") as? JsonPrimitive)?.booleanOrNull == true
+                if (iTurn != null && streamTurnId != null && iTurn != streamTurnId) return
+                if (iSeg != null) {
+                    if (iSeg < streamSeg) return // re-sent seal of a closed segment
+                    streamSeg = iSeg + 1 // next delta opens the following segment
+                    streamSegOffset = 0L
+                }
+                if (!streamed && !iText.isNullOrBlank()) _state.update { st ->
+                    val s = st.chat.streaming ?: ChatMsg("s${System.nanoTime()}", "assistant", "", streaming = true)
+                    val sep = if (s.content.isBlank()) "" else "\n\n"
+                    st.copy(chat = st.chat.copy(streaming = s.copy(content = s.content + sep + iText)))
                 }
             }
             "message.complete" -> {

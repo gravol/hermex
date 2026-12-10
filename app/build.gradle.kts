@@ -14,8 +14,8 @@ android {
         applicationId = "com.gravol.hermesclone"
         minSdk = 26
         targetSdk = 35
-        versionCode = 130
-        versionName = "0.5.80-thoughtflow"
+        versionCode = 131
+        versionName = "0.5.81-streamflow"
     }
 
 
