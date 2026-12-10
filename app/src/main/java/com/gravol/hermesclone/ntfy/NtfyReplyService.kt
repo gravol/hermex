@@ -309,7 +309,8 @@ class NtfyReplyService : Service() {
                 put("profile", profile)
                 put("defer_history", true)
                 put("omit_messages", true)
-                put("close_on_disconnect", false)
+                // close_on_disconnect REMOVED: the gateway's canonical resume contract
+                // (CanonicalResumeParams) forbids the key -> 4001 invalid_params (verified 2026-12-10).
             }, 20_000L) as? JsonObject
         }
         val short = resume.getOrNull()?.get("session_id")

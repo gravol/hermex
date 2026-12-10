@@ -1469,8 +1469,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             put("profile", reSync.profile)
                             put("defer_history", true)
                             put("omit_messages", true)
-                            put("close_on_disconnect", false
-                            )
+                            // close_on_disconnect REMOVED: forbidden by the gateway's canonical
+                            // resume contract -> 4001 invalid_params (verified 2026-12-10).
                         }) as? JsonObject)?.let { res ->
                             val short = res["session_id"]?.jsonPrimitive?.contentOrNull
                             if (!short.isNullOrBlank()) liveIdMap[short] = reSync.longId
@@ -2882,7 +2882,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     put("profile", profile)
                     put("defer_history", true)
                     put("omit_messages", true)
-                    put("close_on_disconnect", false)
+                    // close_on_disconnect REMOVED: forbidden by the gateway's canonical
+                    // resume contract -> 4001 invalid_params (verified 2026-12-10).
                 }) as? JsonObject
             }.onSuccess { res ->
                 if (res == null) return@onSuccess

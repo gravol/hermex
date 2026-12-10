@@ -14,8 +14,8 @@ android {
         applicationId = "com.gravol.hermesclone"
         minSdk = 26
         targetSdk = 35
-        versionCode = 124
-        versionName = "0.5.73-thought-fold"
+        versionCode = 125
+        versionName = "0.5.74-resume-contract-fix"
     }
 
 
