@@ -80,16 +80,14 @@ internal fun VisualSessionSettingsSheet(vm: AppViewModel, st: UiState, chat: Cha
                 }
                 SectionCaption("Usage")
                 SettingCard {
-                    // No usage counters are loaded by the existing settings data path.
-                    // Never substitute invented zeroes for backend work deferred by Jeff.
-                    VisualInfoRow(Icons.Outlined.Tag, "Calls", "—")
+                    // vc136: real counters from session.stats (was hardcoded "—" placeholders).
+                    // Null until the sheet's fetch lands — "—", never an invented zero.
+                    VisualInfoRow(Icons.Outlined.Tag, "Calls", chat.usageCalls?.toString() ?: "—")
                     SettingDivider()
-                    VisualInfoRow(Icons.Outlined.Input, "Input", "—")
+                    VisualInfoRow(Icons.Outlined.Input, "Input", chat.usageInput?.let(::compactTokens) ?: "—")
                     SettingDivider()
-                    VisualInfoRow(Icons.Outlined.Output, "Output", "—")
+                    VisualInfoRow(Icons.Outlined.Output, "Output", chat.usageOutput?.let(::compactTokens) ?: "—")
                 }
-                Text("Usage counters not loaded yet", color = HmTextMuted, fontSize = 12.sp,
-                    modifier = Modifier.padding(top = 8.dp, bottom = 24.dp))
             } else {
                 Box(Modifier.fillMaxWidth().padding(vertical = 10.dp)
                     .clip(RoundedCornerShape(18.dp)).border(1.dp, HmCardBorder, RoundedCornerShape(18.dp))

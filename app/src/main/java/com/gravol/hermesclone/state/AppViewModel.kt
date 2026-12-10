@@ -201,8 +201,12 @@ data class ChatState(
     val contextLoading: Boolean = false,
     /** session.usage "compressions" — compactions this session has undergone (server carries the
      *  count across compaction rotations). Null until loaded, or when the route has no compressor;
-     *  the sheet shows "—" then, never an invented zero. */
+     *  the sheet shows "—", never an invented zero. vc136: read via session.stats. */
     val compressions: Int? = null,
+    /** vc136: session.stats counters for the details sheet's Usage card (null = not loaded). */
+    val usageCalls: Int? = null,
+    val usageInput: Int? = null,
+    val usageOutput: Int? = null,
     /** vc66: files staged via the + menu, rendered as chips above the composer */
     val pendingAttachments: List<com.gravol.hermesclone.model.PendingAttach> = emptyList(),
 )
@@ -903,23 +907,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** session.usage — same session-scoped short id as the breakdown above. The payload carries
-     *  "compressions" (gateway/session_usage.py: the compressor's count, carried across compaction
-     *  rotations by note_compression/seed_compression_count) whenever the route has a compressor;
-     *  absent key = no compressor on this route, which stays null so the sheet shows "—". */
+    /** vc136: compaction count + usage counters via `session.stats` — the canonical
+     *  (hermes-gateway-v1) successor of `session.usage`, which is -32601 on the app's
+     *  transport since the 2026-12-10 gateway update (the TUI-only method never entered the
+     *  canonical catalog; gateway/session_usage.py::stats serves the same dict on demand).
+     *  The contract is extra=forbid: session_id ONLY — a profile key now 4001s.
+     *  `compression_count` carries across compaction rotations (carried_compression_count);
+     *  absent = route has no compressor -> stay null so the sheet shows "—". */
     private fun fetchCompressions() {
         val chat = _state.value.chat
         val w = ws ?: return
         val sid = chat.shortId?.takeIf { it.isNotBlank() } ?: return
         viewModelScope.launch {
             val res = runCatching {
-                w.rpc("session.usage", buildJsonObject {
+                w.rpc("session.stats", buildJsonObject {
                     put("session_id", sid)
-                    if (chat.profile.isNotBlank()) put("profile", chat.profile)
                 }) as? JsonObject
             }.getOrNull() ?: return@launch
-            val count = (res["compressions"] as? JsonPrimitive)?.intOrNull
-            _state.update { st -> st.copy(chat = st.chat.copy(compressions = count)) }
+            val count = (res["compression_count"] as? JsonPrimitive)?.intOrNull
+            _state.update { st -> st.copy(chat = st.chat.copy(
+                compressions = count,
+                usageCalls = (res["api_calls"] as? JsonPrimitive)?.intOrNull,
+                usageInput = (res["input_tokens"] as? JsonPrimitive)?.intOrNull,
+                usageOutput = (res["output_tokens"] as? JsonPrimitive)?.intOrNull,
+            )) }
         }
     }
 
@@ -2967,6 +2978,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         System.currentTimeMillis() else st.chat.workingSinceMs,
                     running = (res["running"] as? JsonPrimitive)?.booleanOrNull == true || st.chat.running,
                 )) }
+                // vc136: fetch the ctx breakdown on open so the composer's ctx dot and the
+                // settings sheet show real numbers right away (was: sheet-only fetch, so the
+                // dot never appeared until a usage event or opening the sheet).
+                fetchContextBreakdown()
                 // Phase 3: re-arm unanswered approval/clarify cards. VERIFIED (server source
                 // methods_session.py:2288 + server_requests.py): session.events.since returns
                 // open_requests=[{id,method,params}] for still-unanswered srqs; approval/clarify
@@ -3148,14 +3163,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             "new" -> newSession(chat.profile)
             "model" -> appendRows(pill(), out(com.gravol.hermesclone.util.SlashCommands.modelMarkdown(chat.model, chat.provider)))
             "history" -> appendRows(pill(), out(com.gravol.hermesclone.util.SlashCommands.historyMarkdown(chat.messages, agentName)))
-            // vc58: /usage — official card from session.usage (VERIFIED official dump 2026-11-28)
+            // vc58: /usage — official card; vc136: fed by session.stats (session.usage is
+            // -32601 on the app transport since the 2026-12-10 gateway update). Map the
+            // canonical counter names back to the legacy card keys usageMarkdown reads.
             "usage" -> viewModelScope.launch {
                 val short = chat.shortId
                 val usage = if (short != null && ws != null) runCatching {
-                    ws!!.rpc("session.usage", buildJsonObject {
+                    val st = ws!!.rpc("session.stats", buildJsonObject {
                         put("session_id", short)
-                        if (chat.profile.isNotBlank()) put("profile", chat.profile)
-                    }) as? JsonObject
+                    }) as? JsonObject ?: return@runCatching null
+                    buildJsonObject {
+                        put("model", st["model"] ?: JsonPrimitive(""))
+                        put("input", st["input_tokens"] ?: JsonPrimitive(0))
+                        put("output", st["output_tokens"] ?: JsonPrimitive(0))
+                        put("reasoning", st["reasoning_tokens"] ?: JsonPrimitive(0))
+                        put("prompt", st["prompt_tokens"] ?: JsonPrimitive(0))
+                        put("completion", st["completion_tokens"] ?: JsonPrimitive(0))
+                        put("total", st["total_tokens"] ?: JsonPrimitive(0))
+                        put("calls", st["api_calls"] ?: JsonPrimitive(0))
+                        put("context_used", st["context_tokens"] ?: JsonPrimitive(0))
+                        put("context_max", st["config_context_length"] ?: st["context_length"] ?: JsonPrimitive(0))
+                        put("compressions", st["compression_count"] ?: JsonPrimitive(0))
+                    }
                 }.getOrNull() else null
                 appendRows(pill(), out(com.gravol.hermesclone.util.SlashCommands
                     .usageMarkdown(usage, chat.model, chat.row?.messageCount)))
@@ -4007,6 +4036,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             "todo.updated" ->
                 // vc86: full task-list snapshot -> cache for the Execution sheet
                 onTodoEvent(chat.shortId ?: chat.longId, payload)
+            "session.usage" -> {
+                // vc136: the gateway pushes this after every API round-trip and at turn end
+                // (payload.usage = context_used/context_max/context_percent/compressions +
+                // token counters). Keeps the composer's ctx dot and the settings sheet live
+                // with ZERO extra RPCs. Keys mirror session.stats (compression_count et al
+                // are mapped back to the legacy names here by the server's event builder).
+                val usage = pl?.get("usage") as? JsonObject
+                if (usage != null) {
+                    val used = (usage["context_used"] as? JsonPrimitive)?.intOrNull
+                    val max = (usage["context_max"] as? JsonPrimitive)?.intOrNull
+                    val pct = (usage["context_percent"] as? JsonPrimitive)?.intOrNull
+                    val comp = (usage["compressions"] as? JsonPrimitive)?.intOrNull
+                    _state.update { st ->
+                        val cur = st.chat.context
+                        val newCtx = if (used != null && max != null && max > 0)
+                            com.gravol.hermesclone.model.ContextUsage(
+                                categories = cur?.categories ?: emptyList(), used = used, max = max,
+                                percent = pct ?: ((used.toDouble() / max * 100).toInt()))
+                        else cur
+                        st.copy(chat = st.chat.copy(context = newCtx,
+                            compressions = comp ?: st.chat.compressions))
+                    }
+                }
+            }
             "message.start" -> {
                 // vc131: stream_segments identity — a message.start carrying the SAME turn_id we
                 // already have is a re-sent frame of the turn we hold (replay/reconnect), not a

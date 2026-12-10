@@ -146,6 +146,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -2810,6 +2814,39 @@ private fun ChatComposer(
                             Text(modelName, color = HmTextMuted, fontSize = 13.sp,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false))
+                            // vc136: ctx dot — live context-% ring beside the model name
+                            // (Jeff 2026-12-10). Kept fresh by session.usage events (no
+                            // extra RPC); tap opens the session settings details. Ring fills
+                            // proportional to usage; blue -> amber at the 80% compaction
+                            // threshold -> red at 95%. Hidden entirely when ctx unknown.
+                            val ctxU = chatUi.chat.context
+                            if (ctxU != null && ctxU.max > 0) {
+                                Spacer(Modifier.width(8.dp))
+                                val frac = ctxU.percent.coerceIn(0, 100) / 100f
+                                val ring = when {
+                                    ctxU.percent >= 95 -> HmDanger
+                                    ctxU.percent >= 80 -> Color(0xFFFF9F0A)
+                                    else -> HmLiveBlue
+                                }
+                                Box(Modifier.size(24.dp).clip(CircleShape)
+                                    .clickable { vm.openChatSettings(true) },
+                                    contentAlignment = Alignment.Center) {
+                                    Canvas(Modifier.size(24.dp)) {
+                                        val stroke = 2.5f.dp.toPx()
+                                        val pad = stroke / 2
+                                        val sz = Size(24.dp.toPx() - stroke, 24.dp.toPx() - stroke)
+                                        drawArc(color = ring.copy(alpha = 0.25f), startAngle = 0f,
+                                            sweepAngle = 360f, useCenter = false,
+                                            topLeft = Offset(pad, pad), size = sz,
+                                            style = Stroke(width = stroke))
+                                        if (frac > 0f) drawArc(color = ring, startAngle = -90f,
+                                            sweepAngle = 360f * frac, useCenter = false,
+                                            topLeft = Offset(pad, pad), size = sz,
+                                            style = Stroke(width = stroke, cap = StrokeCap.Round))
+                                    }
+                                    Text("${ctxU.percent}", color = ring, fontSize = 8.sp, maxLines = 1)
+                                }
+                            }
                         }
                     }
                 }
