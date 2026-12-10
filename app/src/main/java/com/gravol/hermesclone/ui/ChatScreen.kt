@@ -44,6 +44,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusEvent
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.layout.onSizeChanged
@@ -138,6 +139,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -432,28 +434,24 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
     // lastKey in the key set: a resync can REPLACE the list with the SAME size (window
     // slides: oldest item out, newest in) — size-only keys miss that, the LazyColumn keeps
     // the old index and the view freezes mid-list (VERIFIED via resync logging 2026-11-27).
-    // vc132: the 60ms debounce (vc55b) never lands during DENSE delta bursts — reasoning
-    // deltas arrive faster than 60ms apart, so every restart cancelled the pending pin and
-    // the view stayed frozen mid-thought until a gap arrived (tool response / new thought;
-    // Jeff 2026-12-10). Keep the debounce for the cancel-race, but allow a re-pin at most
-    // every PIN_RATE_MS while the burst continues: follow advances ~3x/sec instead of stalling.
+    // vc133: the pin must NOT live inside the restarting effect. vc132's rate gate was dead
+    // code: the effect RESTARTS on every delta (~20ms apart) and `delay(60)` never completed,
+    // so the body never ran to check the gate — the view stayed frozen mid-thought (Jeff
+    // 2026-12-10, second report). Trigger-only effect: check the 300ms throttle in the body
+    // (instant, no delay) and launch the actual scroll in the COMPOSITION scope so it is
+    // never cancelled by the next delta's restart.
     var lastPinAt by remember { mutableLongStateOf(0L) }
+    val followScope = rememberCoroutineScope()
     LaunchedEffect(chat.messages.size, streamLen, chat.messages.lastOrNull()?.key) {
-        // vc55b: the follow effect RESTARTS on every stream delta (streamLen is a key), and
-        // deltas arrive every ~20ms — scrollToItem is a suspend scroll that gets cancelled by
-        // the next restart before it ever lands (VERIFIED: POST logs showed scrollVal stuck
-        // at 0@0 while ti=8, i.e. the list never moved despite scrollToItem firing constantly).
-        // Debounce: wait for a 60ms gap in deltas, then pin once.
-        delay(60)
-        val ti = listState.layoutInfo.totalItemsCount
-        if (ti == 0 || !wasAtBottom) return@LaunchedEffect
         val now = System.currentTimeMillis()
-        if (now - lastPinAt < 350) return@LaunchedEffect
+        if (now - lastPinAt < 300) return@LaunchedEffect
+        if (!wasAtBottom) return@LaunchedEffect
         lastPinAt = now
-        listState.scrollToItem(ti - 1, 10_000_000)
-        val li = listState.layoutInfo
-        val lv = li.visibleItemsInfo
-}
+        followScope.launch {
+            val ti = listState.layoutInfo.totalItemsCount
+            if (ti > 0) listState.scrollToItem(ti - 1, 10_000_000)
+        }
+    }
     // Dragging back down to the bottom re-arms follow: pin immediately so the newest row is
     // visible without waiting for the next stream delta.
     LaunchedEffect(wasAtBottom) {
