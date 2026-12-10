@@ -123,7 +123,7 @@ data class ClonePrefs(
     val shapeStamps: Boolean = true,
     val shapeHeaderSub: Boolean = false,
     val shapeStripPill: Boolean = true,
-    val shapeThoughtRow: Boolean = false,
+    val shapeThoughtRow: Boolean = true,
     val shapeActionRow: Boolean = true,
 )
 
@@ -496,7 +496,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             shapeStamps = p.getBoolean("cp_shape_stamps", true),
             shapeHeaderSub = p.getBoolean("cp_shape_header_sub", false),
             shapeStripPill = p.getBoolean("cp_shape_strip_pill", true),
-            shapeThoughtRow = p.getBoolean("cp_shape_thought_row", false),
+            shapeThoughtRow = p.getBoolean("cp_shape_thought_row_v2", true),
             shapeActionRow = p.getBoolean("cp_shape_action_row", true),
         )) }
     }
@@ -539,7 +539,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 "shape_stamps" -> c.copy(shapeStamps = value as Boolean)
                 "shape_header_sub" -> c.copy(shapeHeaderSub = value as Boolean)
                 "shape_strip_pill" -> c.copy(shapeStripPill = value as Boolean)
-                "shape_thought_row" -> c.copy(shapeThoughtRow = value as Boolean)
+                "shape_thought_row_v2" -> c.copy(shapeThoughtRow = value as Boolean)
                 "shape_action_row" -> c.copy(shapeActionRow = value as Boolean)
                 else -> c
             })
@@ -570,7 +570,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         setClonePref("shape_stamps", true)
         setClonePref("shape_header_sub", false)
         setClonePref("shape_strip_pill", true)
-        setClonePref("shape_thought_row", false)
+        setClonePref("shape_thought_row_v2", true)
         setClonePref("shape_action_row", true)
         setClonePref("chat_style", 1) // official renders assistant body in a chat card
         setClonePref("typeface", 3) // Mono — official body text is monospace
@@ -585,7 +585,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         setClonePref("shape_stamps", true)
         setClonePref("shape_header_sub", false)
         setClonePref("shape_strip_pill", true)
-        setClonePref("shape_thought_row", false)
+        setClonePref("shape_thought_row_v2", true)
         setClonePref("shape_action_row", true)
         setClonePref("chat_style", 1)
     }

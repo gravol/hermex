@@ -53,7 +53,7 @@ data class ChatShape(
     val stamps: Boolean = false,
     val headerSub: Boolean = false,
     val stripPill: Boolean = true,
-    val thoughtRow: Boolean = false,
+    val thoughtRow: Boolean = true,
     val actionRow: Boolean = true,
 )
 val LocalChatShape = staticCompositionLocalOf { ChatShape() }

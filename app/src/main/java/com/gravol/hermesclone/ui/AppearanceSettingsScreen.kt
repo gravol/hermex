@@ -177,7 +177,7 @@ internal fun AppearanceSettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
                     ShapeToggleRow("Status strip as pill", "\"Worked for…\" as capsule like official, else plain line",
                         "shape_strip_pill", cp.shapeStripPill),
                     ShapeToggleRow("Thought disclosure row", "Expandable reasoning row above replies",
-                        "shape_thought_row", cp.shapeThoughtRow),
+                        "shape_thought_row_v2", cp.shapeThoughtRow),
                     ShapeToggleRow("Action icons under bubbles", "Copy / react / branch row",
                         "shape_action_row", cp.shapeActionRow),
                 ).forEachIndexed { index, (label, sub, key, value) ->

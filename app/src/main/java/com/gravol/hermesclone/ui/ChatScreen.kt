@@ -1805,14 +1805,15 @@ private fun MessageRow(
     Column(Modifier.fillMaxWidth()) {
         // vc49: thoughts render inline under a collapsible "Thought" heading (gray),
         // not a separate card (shot official49-chat-scroll2.png). Default collapsed.
-        if (showThinking && LocalChatShape.current.thoughtRow && msg.reasoning.isNotBlank() && turnHidden.isEmpty() && (msg.content.isNotEmpty() || msg.streaming)) {
-            // Official behavior (Jeff 2026-11-27): while streaming, the thought is OPEN by
-            // default, capped to ~4 lines, and auto-scrolls internally as reasoning arrives;
-            // tap ANYWHERE on the card to collapse; auto-collapses when the turn completes.
+        if (showThinking && LocalChatShape.current.thoughtRow && msg.reasoning.isNotBlank() && (msg.content.isNotEmpty() || msg.streaming || turnTools.isNotEmpty())) {
+            // vc130 (Jeff 2026-12-10): CLI-style chronological layout. While a thought
+            // streams it shows IN FULL — no cap, the transcript follows the bottom; when
+            // the segment commits it collapses to a TWO-LINE preview; tap anywhere on the
+            // block to expand the full text, tap again to collapse. Supersedes the vc38
+            // 78dp-capped auto-scroll card.
             val thinking = msg.streaming
             var open by remember(msg.key) { mutableStateOf(thinking) }
             LaunchedEffect(thinking) { if (!thinking) open = false }
-            val thinkScroll = rememberScrollState()
             Column(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
                     .clickable { open = !open },
@@ -1827,27 +1828,20 @@ private fun MessageRow(
                     Text("Thought", color = HmTextMuted, fontSize = 13.sp)
                 }
                 AnimatedVisibility(visible = open) {
-                    if (thinking) {
-                        Box(
-                            Modifier.heightIn(max = 78.dp)
-                                .padding(start = 20.dp, bottom = 4.dp)
-                                .verticalScroll(thinkScroll),
-                        ) {
-                            Text(
-                                msg.reasoning,
-                                color = HmTextMuted, fontSize = 12.sp, fontStyle = FontStyle.Italic,
-                            )
-                        }
-                        LaunchedEffect(msg.reasoning.length) {
-                            thinkScroll.animateScrollTo(10_000_000)
-                        }
-                    } else {
-                        Text(
-                            msg.reasoning,
-                            color = HmTextMuted, fontSize = 12.sp, fontStyle = FontStyle.Italic,
-                            modifier = Modifier.padding(start = 20.dp, bottom = 4.dp),
-                        )
-                    }
+                    Text(
+                        msg.reasoning,
+                        color = HmTextMuted, fontSize = 12.sp, fontStyle = FontStyle.Italic,
+                        modifier = Modifier.padding(start = 20.dp, bottom = 4.dp),
+                    )
+                }
+                if (!open) {
+                    // vc130: collapsed = two-line preview of the thought (tap expands).
+                    Text(
+                        msg.reasoning,
+                        color = HmTextMuted, fontSize = 12.sp, fontStyle = FontStyle.Italic,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(start = 20.dp, end = 8.dp, bottom = 4.dp),
+                    )
                 }
             }
         }
@@ -2095,9 +2089,10 @@ private fun TurnPill(tools: List<ToolCard>, key: String, defaultExpanded: Boolea
 }
 
 /** vc124: one hidden segment inside an expanded turn fold — its Thought block
- *  (collapsed by default, tap to open, same look as the inline Thought row)
- *  followed by its message body. Reasoning-only segments render just the Thought.
- *  `showThinking=false` hides the Thought block but keeps the body. */
+ *  (collapsed to a two-line preview by default, tap to open, same look as the
+ *  inline Thought row — vc130) followed by its message body. Reasoning-only
+ *  segments render just the Thought. `showThinking=false` hides the Thought
+ *  block but keeps the body. */
 @Composable
 private fun HiddenTurnMsg(msg: ChatMsg, showThinking: Boolean,
                           onUrl: (String) -> Unit, onUrlLong: (String) -> Unit) {
@@ -2122,6 +2117,14 @@ private fun HiddenTurnMsg(msg: ChatMsg, showThinking: Boolean,
                         msg.reasoning,
                         color = HmTextMuted, fontSize = 12.sp, fontStyle = FontStyle.Italic,
                         modifier = Modifier.padding(start = 20.dp, bottom = 4.dp),
+                    )
+                }
+                if (!open) {
+                    Text(
+                        msg.reasoning,
+                        color = HmTextMuted, fontSize = 12.sp, fontStyle = FontStyle.Italic,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(start = 20.dp, end = 8.dp, bottom = 4.dp),
                     )
                 }
             }
