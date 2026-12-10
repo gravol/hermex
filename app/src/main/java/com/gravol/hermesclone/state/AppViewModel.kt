@@ -57,8 +57,6 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.add
-import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -3564,8 +3562,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun sendPrompt(
         text: String,
-        truncateBeforeRowId: Long? = null,
-        rebindIds: List<Long> = emptyList(),
         // skill scaffold rows are hidden in the official transcript (display_kind=hidden)
         showUserRow: Boolean = true,
     ) {
@@ -3604,21 +3600,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         )) }
         viewModelScope.launch {
             runCatching {
+                // vc126 wire (VERIFIED live 2026-12-10 against the updated gateway):
+                //  - `surface` only accepts 'hud'/'voice-live' (gateway/session_surface.py
+                //    SURFACES); any other value is a bare 4001 invalid_params. We omit it.
+                //  - `submission_id` (idempotency key) is REQUIRED (session_controls.submission).
+                //  - truncate_*/confirm_* keys are FORBIDDEN; Regenerate cuts via a fenced
+                //    session.mutate rewind first (see regenerateLastReply), then plain submit.
                 w.rpc("prompt.submit", buildJsonObject {
                     put("session_id", short)
                     put("profile", chat.profile)
                     put("text", text)
-                    put("surface", "hermes-android")
-                    // official Regenerate wire (VERIFIED via proxy 2026-11-27): the cut rides
-                    // on the resubmit; confirm_* are consent gates (4029 without them).
-                    if (truncateBeforeRowId != null) {
-                        put("truncate_before_row_id", truncateBeforeRowId)
-                        put("confirm_truncate", true)
-                        put("confirm_empty_truncate", true)
-                        if (rebindIds.isNotEmpty()) putJsonArray("rebind_survivor_row_ids") {
-                            rebindIds.forEach { add(it) }
-                        }
-                    }
+                    put("submission_id", java.util.UUID.randomUUID().toString())
                 })
             }.onSuccess { res ->
                 // survivor_row_id_map {old:new|null}: a strict-prefix cut keeps ids unchanged;
@@ -3848,11 +3840,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun openRegenerateDialog(open: Boolean) = _state.update { it.copy(chat = it.chat.copy(regenerateDialog = open)) }
 
-    /** Regenerate — official wire VERIFIED live 2026-11-27 (gateway logging proxy):
-     *  prompt.submit with truncate_before_row_id (the last user message's row_id) +
-     *  confirm_truncate + confirm_empty_truncate + rebind_survivor_row_ids covering the
-     *  rows being replaced. Server contract: tui_gateway/methods_prompt.py. The old
-     *  session.undo+resend approximation remains only as fallback when row_id is unknown. */
+    /** Regenerate — vc126 wire (VERIFIED live 2026-12-10): the gateway FORBIDS the legacy
+     *  truncate/confirm submit keys (bare 4001). The cut is now a revision-fenced
+     *  `session.mutate` {operation:"rewind", payload:{target_message_id}} followed by a plain
+     *  prompt.submit — exactly the split Desktop's canonical-protocol.ts splitRewindSubmit makes.
+     *  `session.undo` no longer exists on the dashboard authority, so an unsaved row is a
+     *  honest refusal (Desktop: "not saved yet; wait for it to settle"). */
     fun regenerateLastReply() {
         val chat = _state.value.chat
         val w = ws ?: return
@@ -3861,29 +3854,37 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (lastUserIdx < 0) return
         val lastUser = chat.messages[lastUserIdx]
         openRegenerateDialog(false)
-        if (lastUser.rowId == null) {
-            val lastUserText = lastUser.content
-            viewModelScope.launch {
-                runCatching {
-                    w.rpc("session.undo", buildJsonObject {
-                        put("session_id", short); put("profile", chat.profile)
-                    })
-                }.onSuccess {
-                    _state.update { st -> st.copy(chat = st.chat.copy(
-                        messages = st.chat.messages.dropLastWhile { it.role != "user" }.dropLast(1),
-                    )) }
-                    sendPrompt(lastUserText)
-                }.onFailure { e ->
-                    _state.update { st -> st.copy(chat = st.chat.copy(error = e.message)) }
-                }
-            }
+        val rowId = lastUser.rowId
+        if (rowId == null) {
+            _state.update { st -> st.copy(chat = st.chat.copy(
+                error = "This message is not saved yet; wait for it to settle, then regenerate again."
+            )) }
             return
         }
-        val rebindIds = chat.messages.drop(lastUserIdx).mapNotNull { it.rowId }
         _state.update { st -> st.copy(chat = st.chat.copy(
             messages = st.chat.messages.take(lastUserIdx),
+            sending = true,
         )) }
-        sendPrompt(lastUser.content, truncateBeforeRowId = lastUser.rowId, rebindIds = rebindIds)
+        viewModelScope.launch {
+            runCatching {
+                val c = client ?: error("gateway not connected")
+                val fence = c.mutationFence(short, chat.profile)
+                    ?: error("session revision unavailable; reopen the chat before regenerating")
+                w.rpc("session.mutate", buildJsonObject {
+                    put("session_id", short)
+                    put("profile", chat.profile)
+                    put("request_id", java.util.UUID.randomUUID().toString())
+                    put("expected_revision", fence.first)
+                    put("expected_generation", fence.second)
+                    put("operation", "rewind")
+                    putJsonObject("payload") { put("target_message_id", rowId) }
+                })
+            }.onFailure { e ->
+                _state.update { it.copy(chat = it.chat.copy(sending = false, error = e.message)) }
+                return@launch
+            }
+            sendPrompt(lastUser.content)
+        }
     }
 
     /** Route turn events into the open chat. Event shapes VERIFIED (capture + live). */

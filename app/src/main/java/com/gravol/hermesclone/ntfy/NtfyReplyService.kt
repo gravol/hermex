@@ -319,13 +319,16 @@ class NtfyReplyService : Service() {
                 "Session not found on the associated gateway/profile" +
                 (resume.exceptionOrNull()?.message?.let { " (${ReplyCorrelation.sanitizeReason(it)})" } ?: ""))
         shortRef.set(short)
-        // prompt.submit — VERIFIED: session_id is the SHORT live id.
+        // prompt.submit — VERIFIED: session_id is the SHORT live id. vc126 wire: no `surface`
+        // (only 'hud'/'voice-live' are accepted; anything else is a bare 4001) and a REQUIRED
+        // `submission_id` idempotency key. Fresh UUID per attempt: the same text sent twice is
+        // two legitimate turns, and this service never auto-retries an ambiguous submit anyway.
         val submit = runCatching {
             ws.rpc("prompt.submit", buildJsonObject {
                 put("session_id", short)
                 put("profile", profile)
                 put("text", reply)
-                put("surface", "hermes-android")
+                put("submission_id", java.util.UUID.randomUUID().toString())
             }, 30_000L)
         }
         val e = submit.exceptionOrNull()

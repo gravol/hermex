@@ -400,6 +400,20 @@ class GatewayClient(rawBaseUrl: String) {
         }.getOrDefault(0)
     }
 
+    /** vc126: revision/generation fence for `session.mutate` (rewind etc.) — the same
+     *  mutation-snapshot read setPinned uses. Null when the route is missing (older runtime). */
+    suspend fun mutationFence(sessionId: String, profile: String = ""): Pair<Long, Long>? =
+        withContext(Dispatchers.IO) {
+            val enc = { s: String -> java.net.URLEncoder.encode(s, "UTF-8") }
+            val snap = runCatching {
+                get("$baseUrl/api/sessions/" + enc(sessionId) + "/mutation-snapshot" +
+                    if (profile.isNotBlank()) "?profile=" + enc(profile) else "")
+            }.getOrNull() as? JsonObject ?: return@withContext null
+            val rev = (snap["runtime_revision"] as? JsonPrimitive)?.longOrNull ?: return@withContext null
+            val gen = (snap["runtime_generation"] as? JsonPrimitive)?.longOrNull ?: return@withContext null
+            rev to gen
+        }
+
     /** GET /api/media?path= — gateway allowlisted image bytes (thumbnails). */
     suspend fun mediaBytes(path: String): ByteArray? = withContext(Dispatchers.IO) {
         runCatching {
