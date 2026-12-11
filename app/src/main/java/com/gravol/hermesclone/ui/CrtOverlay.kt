@@ -64,6 +64,10 @@ import kotlinx.coroutines.delay
  * arithmetic — prime-mod hashes, no arrays). Purely decorative and
  * touch-transparent (no pointer input). Bands stay >=2px fills (vc119 sub-dp AA
  * lesson); wobble is draw-offset only, the 4px grid never accumulates off.
+ *
+ * vc142: phosphor color is no longer hardcoded green — every tint (grain family,
+ * scanlines, edge halo) derives from the active theme's accent, so the Yellow CRT
+ * preset (#FFD200 amber) reuses this entire overlay unchanged.
  */
 @Composable
 fun CrtOverlay(modifier: Modifier = Modifier) {
@@ -125,12 +129,27 @@ fun CrtOverlay(modifier: Modifier = Modifier) {
             + 0.008f * sin(twoPi * flickB * 12f + 2.6f)
             + sagDepth)
 
-    // Grain tiles: five variants, built ONCE. Fine phosphor speckle + scattered
-    // brighter static clusters ('80s amp noise ran heavier than vc138's).
-    val grainTiles = remember {
+    // vc142: phosphor family derived from the theme accent (0xAARRGGBB Long):
+    // main phosphor, hot speckle (40% blend to white), dark tint (0.22x),
+    // near-black (0.08x), black. Theme-agnostic — Neon CRT and Yellow CRT share it.
+    val accent = LocalAppPalette.current.accent
+    val ar = ((accent shr 16) and 0xFF).toInt()
+    val ag = ((accent shr 8) and 0xFF).toInt()
+    val ab = (accent and 0xFF).toInt()
+    // Grain tiles: five variants, built ONCE per accent. Fine phosphor speckle +
+    // scattered brighter static clusters ('80s amp noise ran heavier than vc138's).
+    val grainTiles = remember(accent) {
         val tile = 160
         val rng = Random(20261210)
-        val colors = intArrayOf(0x39FF14, 0x00E8C0, 0x0A3A1C, 0x00140A, 0x000000)
+        val colors = intArrayOf(
+            (accent and 0x00FFFFFFL).toInt(),
+            ((ar + (0.40f * (255 - ar)).toInt()) shl 16) or
+                ((ag + (0.40f * (255 - ag)).toInt()) shl 8) or
+                (ab + (0.40f * (255 - ab)).toInt()),
+            ((ar * 0.22f).toInt() shl 16) or ((ag * 0.22f).toInt() shl 8) or (ab * 0.22f).toInt(),
+            ((ar * 0.08f).toInt() shl 16) or ((ag * 0.08f).toInt() shl 8) or (ab * 0.08f).toInt(),
+            0x000000,
+        )
         (0 until 5).map {
             val bmp = Bitmap.createBitmap(tile, tile, Bitmap.Config.ARGB_8888)
             val pixels = IntArray(tile * tile)
@@ -194,7 +213,7 @@ fun CrtOverlay(modifier: Modifier = Modifier) {
                 val phosphorAlpha = ((0.085f + 0.02f * AMP * sin(twoPi * flickA)) * flicker
                         * (1f + varAmp * sin(varPh + twoPi * flickB * 2f)))
                     .coerceIn(0.03f, 0.16f)
-                val phosphor = Color((phosphorAlpha * 255).toInt() shl 24 or 0x39FF14)
+                val phosphor = Color((phosphorAlpha * 255).toInt() shl 24 or (accent and 0x00FFFFFFL).toInt())
                 drawRect(gap, Offset(0f, y + dy), Size(size.width, 2f))
                 drawRect(phosphor, Offset(0f, y + dy + 2f), Size(size.width, 2f))
                 y += 4f
@@ -217,9 +236,10 @@ fun CrtOverlay(modifier: Modifier = Modifier) {
                 radius = maxOf(size.width, size.height) * 0.82f,
             ))
             // Phosphor bleed at the tube edge (vc138/vc121 strength — kept):
-            // the neon-CRT signature green halo hugging the screen border.
+            // the signature halo hugging the screen border, in the theme's phosphor.
+            val edgeRgb = accent and 0x00FFFFFFL
             drawRect(brush = Brush.radialGradient(
-                colors = listOf(Color(0x0039FF14), Color(0x0039FF14), Color(0x3839FF14)),
+                colors = listOf(Color(edgeRgb), Color(edgeRgb), Color((0x38L shl 24) or edgeRgb)),
                 center = Offset(size.width / 2f, size.height / 2f),
                 radius = maxOf(size.width, size.height) * 0.72f,
             ))

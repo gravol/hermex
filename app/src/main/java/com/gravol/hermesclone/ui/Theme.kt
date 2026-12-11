@@ -49,7 +49,9 @@ val LocalCrt = staticCompositionLocalOf { false }
 @Composable
 fun Modifier.neonGlow(shape: Shape = RoundedCornerShape(12.dp)): Modifier {
     if (!LocalCrt.current) return this
-    val neon = Color(0xFF39FF14)
+    // vc142: phosphor color follows the active theme's accent (Neon CRT #39FF14,
+    // Yellow CRT #FFD200) instead of a hardcoded green — one code path, any theme.
+    val neon = Color(LocalAppPalette.current.accent)
     // Outer -> inner (chain order = draw order; widest strokes bottom-most).
     // Greedy-fit to composite ≈ 0.58·e^(-d/5.5) + 0.015 — see KDoc.
     val rings = listOf(
