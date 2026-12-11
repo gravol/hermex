@@ -1822,7 +1822,9 @@ private fun MessageRow(
                     .widthIn(max = 360.dp)
                     .neonGlow(RoundedCornerShape(24.dp))
                     .clip(RoundedCornerShape(24.dp))
-                    .border(1.dp, HmBorder, RoundedCornerShape(24.dp))
+                    // vc138: CRT mode drops the hard stroke — the glow's innermost
+                    // band is the readable edge (soft falloff, no neon line).
+                    .then(if (LocalCrt.current) Modifier else Modifier.border(1.dp, HmBorder, RoundedCornerShape(24.dp)))
                     .background(HmUserBubble)
                     .padding(horizontal = 15.dp, vertical = 10.dp),
             ) {
@@ -1923,7 +1925,9 @@ private fun MessageRow(
                     Modifier.fillMaxWidth()
                         .neonGlow(RoundedCornerShape(LocalChatShape.current.bubbleRadiusDp.dp))
                         .clip(RoundedCornerShape(LocalChatShape.current.bubbleRadiusDp.dp))
-                        .border(1.dp, HmBorder, RoundedCornerShape(LocalChatShape.current.bubbleRadiusDp.dp))
+                        // vc138: CRT mode drops the hard stroke — the glow's innermost
+                        // band is the readable edge (soft falloff, no neon line).
+                        .then(if (LocalCrt.current) Modifier else Modifier.border(1.dp, HmBorder, RoundedCornerShape(LocalChatShape.current.bubbleRadiusDp.dp)))
                         .background(HmSheetSurface)
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                 ) { body() }
