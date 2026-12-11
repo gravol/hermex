@@ -64,6 +64,16 @@ fun builtInThemes(): List<SavedTheme> = listOf(
             "turn" to "#0F3D1E", "stop" to "#123A20", "tableHeader" to "#0F3D1E",
             "tableBody" to "#081A0C"),
         crt = true),
+    // vc142: Yellow CRT — amber-phosphor sibling of Neon CRT. Same structure:
+    // warm near-black surfaces, pale amber text, main yellow through every
+    // structural role, CRT scanline overlay on.
+    // vc143: owner retune — main yellow brightened #FFB000 -> #FFD200 (255,210,0).
+    presetDark("yellow-crt", "Yellow CRT",
+        "#0A0602", "#140D04", "#1D1306", "#291C08", "#FFE8C2", "#BF9A5F", "#FFD200",
+        extraRoles = mapOf("border" to "#FFD200", "highlight" to "#35230B", "tree" to "#4D3A1E",
+            "turn" to "#3D280F", "stop" to "#3A2A12", "tableHeader" to "#3D280F",
+            "tableBody" to "#1A1008"),
+        crt = true),
     presetLight("light-paper", "Light Paper",
         "#FAF7F0", "#F1EDE3", "#FFFFFF", "#E9E2D3", "#2B2A26", "#6B675E", "#6D4AE0"),
     presetLight("catppuccin-latte", "Catppuccin Latte",

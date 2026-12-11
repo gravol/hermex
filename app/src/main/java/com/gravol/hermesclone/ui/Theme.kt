@@ -30,16 +30,46 @@ private val LocalAppFont = staticCompositionLocalOf { NunitoFamily }
 /** vc121: true while the CRT overlay is on — gates neon glow on chat surfaces. */
 val LocalCrt = staticCompositionLocalOf { false }
 
-/** Neon bloom behind bordered surfaces; inert unless the CRT overlay is on.
- *  Concentric semi-transparent rings (cheap, crisp) rather than a blur: a blur
- *  effect would need graphicsLayer render effects per surface. */
+/** vc139: authentic CRT phosphor bloom — smooth wide falloff, no hard line.
+ *
+ *  COMPOSE FACT (vc138 proved it the hard way): border() is DRAW-ONLY — it
+ *  does not inset the element or later modifiers. Consecutive border() calls
+ *  all stroke at the SAME bounds edge, each with its own width. "N nested
+ *  bands" is fiction: vc138's ten ≤2.75dp rings composited into ONE bright
+ *  ~2.75dp line at the edge — blackie11's "just the outside line again." The
+ *  widest ring alone sets the visible reach, and the alpha at distance d from
+ *  the edge is 1 - Π(1-aᵢ) over every ring with wᵢ ≥ d.
+ *
+ *  vc139 bands are tuned against that OVERLAP model for a smooth phosphor
+ *  decay across ~16dp: composite ≈0.53 at the edge falling to ≈0.06 at 16dp
+ *  then zero — brightest where it meets the lit surface, bleeding gently into
+ *  the dark, the way tube phosphor actually behaves. Bands stay >=1dp (vc119
+ *  sub-dp AA lesson). Cheap crisp vector draws — no per-surface graphicsLayer
+ *  blur (vc121 no-blur rule holds). Inert unless CRT is on. */
 @Composable
 fun Modifier.neonGlow(shape: Shape = RoundedCornerShape(12.dp)): Modifier {
     if (!LocalCrt.current) return this
-    val neon = Color(0xFF39FF14)
-    return this
-        .border(6.dp, neon.copy(alpha = 0.18f), shape)
-        .border(3.dp, neon.copy(alpha = 0.38f), shape)
+    // vc142: phosphor color follows the active theme's accent (Neon CRT #39FF14,
+    // Yellow CRT #FFD200) instead of a hardcoded green — one code path, any theme.
+    val neon = Color(LocalAppPalette.current.accent)
+    // Outer -> inner (chain order = draw order; widest strokes bottom-most).
+    // Greedy-fit to composite ≈ 0.58·e^(-d/5.5) + 0.015 — see KDoc.
+    val rings = listOf(
+        16.00f to 0.062f,
+        11.75f to 0.048f,
+        8.50f to 0.067f,
+        6.25f to 0.080f,
+        4.50f to 0.089f,
+        3.25f to 0.093f,
+        2.25f to 0.081f,
+        1.75f to 0.066f,
+        1.25f to 0.140f,
+    )
+    var m = this
+    for ((widthDp, alpha) in rings) {
+        m = m.border(widthDp.dp, neon.copy(alpha = alpha), shape)
+    }
+    return m
 }
 
 /** vc102: shape/layout knobs for the chat surface (Appearance ▸ Shapes & layout).

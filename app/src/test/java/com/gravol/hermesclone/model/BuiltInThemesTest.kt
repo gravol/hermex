@@ -102,14 +102,32 @@ class BuiltInThemesTest {
         assertEquals(0xFF020A04L, p.background)
         assertEquals(0xFF39FF14L, p.accent)
         assertEquals(0xFF39FF14L, p.action) // accent override feeds both roles
-        assertEquals(0xFF1E4D28L, p.border)
+        assertEquals(0xFF39FF14L, p.border) // vc142: border role honors its override (preset puts accent through every structural role); this assertion was stale
         assertEquals(0xFF12351BL, p.highlight)
         assertEquals(0xFF1E4D28L, p.tree)
         assertEquals(0xFF0F3D1EL, p.turn)
         assertEquals(0xFF123A20L, p.stop)
         assertEquals(0xFF0F3D1EL, p.tableHeader)
         assertEquals(0xFF081A0CL, p.tableBody)
-        // no other preset opts into the CRT overlay
-        assertFalse(builtInThemes().filter { it.id != crt.id }.any { it.snapshot.crt })
+        // vc142: the only CRT opt-ins are the two phosphor presets
+        val crtIds = setOf(crt.id, "builtin-yellow-crt")
+        assertFalse(builtInThemes().filterNot { it.id in crtIds }.any { it.snapshot.crt })
+    }
+
+    @Test fun yellowCrtPresetOverridesFullPaletteAndEnablesCrt() {
+        val crt = builtInThemes().first { it.id == "builtin-yellow-crt" }
+        assertTrue(crt.snapshot.crt)
+        val p = resolvePalette(dark = true, crt.snapshot.accent, crt.snapshot.darkBg, crt.snapshot.darkColors)
+        assertEquals(0xFF0A0602L, p.background)
+        assertEquals(0xFFFFD200L, p.accent)
+        assertEquals(0xFFFFD200L, p.action) // accent override feeds both roles
+        assertEquals(0xFFFFE8C2L, p.text)
+        assertEquals(0xFFBF9A5FL, p.muted)
+        assertEquals(0xFF35230BL, p.highlight)
+        assertEquals(0xFF4D3A1EL, p.tree)
+        assertEquals(0xFF3D280FL, p.turn)
+        assertEquals(0xFF3A2A12L, p.stop)
+        assertEquals(0xFF3D280FL, p.tableHeader)
+        assertEquals(0xFF1A1008L, p.tableBody)
     }
 }
