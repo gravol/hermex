@@ -398,7 +398,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // reasoning.delta arrive ~20ms apart; each _state.update recomposed the live
     // row and MdText re-parsed the WHOLE reply (per-line Regex churn), so dense
     // bursts saturated the main thread and input dispatch timed out (ANR).
-    // Deltas now land in a buffer; a single 100ms ticker pushes them to state.
+    // Deltas now land in a buffer; a single 40ms ticker (vc141: 100ms felt chunky)
+    // pushes them to state.
     // Every boundary that reads/commits the live row (message.start settle,
     // tool.start commit, message.interim seal, message.complete) force-flushes
     // first, so committed rows and segment offsets stay byte-identical.
@@ -412,7 +413,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun scheduleStreamFlush() {
         if (streamFlushJob?.isActive == true) return
         streamFlushJob = viewModelScope.launch {
-            delay(100)
+            delay(40)
             flushStreamDeltas()
         }
     }
@@ -4176,7 +4177,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 if (t == null) return // segment boundary marker — no text to append
                 streamSegOffset += t.length // Kotlin String.length IS UTF-16 code units
-                synchronized(streamBufLock) { pendingText.append(t) } // vc135: buffered, flushed ≤100ms
+                synchronized(streamBufLock) { pendingText.append(t) } // vc135: buffered, flushed ≤40ms (vc141)
                 scheduleStreamFlush()
             }
             "message.interim" -> {
