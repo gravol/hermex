@@ -47,6 +47,7 @@ import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusEvent
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.lazy.items
@@ -97,6 +98,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
 import com.gravol.hermesclone.model.PendingAttach
+import com.gravol.hermesclone.net.EngineStatsClient
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.ChevronRight
@@ -2482,6 +2484,34 @@ private fun ChatComposer(
     // the HermexV4 chip semantics. Hidden when nothing is flowing (tool-running gaps).
     var tokPerSec by remember { mutableFloatStateOf(0f) }
     var thinkPhase by remember { mutableStateOf(true) }
+    // vc144: engine-live tok/s from the radiance engine's own /metrics endpoint —
+    // the SAME source the webui's Decode/Prefill tiles read (radiance:decode_/prefill_
+    // tokens_per_second). The phone talks to the engine over Tailscale directly, so
+    // the gateway is not involved; if the engine is unreachable these stay null and
+    // the chars/4 estimate below remains the fallback. Host is the active gateway's
+    // host with the engine-web port (18109), the port the webui is served on.
+    var engineP by remember { mutableStateOf<Float?>(null) }
+    var engineD by remember { mutableStateOf<Float?>(null) }
+    val engineUrl = remember(vm.state.value.activeGateway?.baseUrl) {
+        vm.state.value.activeGateway?.baseUrl?.replace(Regex(":\\d+$"), "")?.let { "$it:18109" }
+    }
+    LaunchedEffect(running, engineUrl) {
+        if (!running || engineUrl == null) { engineP = null; engineD = null; return@LaunchedEffect }
+        try {
+            while (true) {
+                val s = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    EngineStatsClient.fetch(engineUrl)
+                }
+                if (s != null) {
+                    engineP = s.prefillTps?.toFloat()
+                    engineD = s.decodeTps?.toFloat()
+                } else {
+                    engineP = null; engineD = null
+                }
+                delay(700)
+            }
+        } catch (_: kotlinx.coroutines.CancellationException) { }
+    }
     // streamLens is a plain param — the ticker must read the LATEST value, not the one
     // captured at effect start: mirror it into state on every recomposition.
     var lensR by remember { mutableIntStateOf(0) }
@@ -2694,8 +2724,17 @@ private fun ChatComposer(
                 Text(spinner.ifBlank { if (writing) "Writing" else "Thinking" }.take(120),
                     color = HmTextPrimary, fontSize = 13.sp)
                 Spacer(Modifier.weight(1f))
-                // clone-only tok/s chip: purple while reasoning flows, blue on decode
-                if (tokPerSec >= 1.5f) {
+                // clone-only tok/s chip. vc144: when the engine reports (radiance
+                // /metrics — same source as the webui tiles) show BOTH engine numbers;
+                // otherwise fall back to the chars/4 streaming estimate below.
+                if (engineP != null || engineD != null) {
+                    if (engineP != null) Text("P ${engineP!!.toInt()}",
+                        color = HmPurple, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    if (engineP != null && engineD != null) Spacer(Modifier.width(8.dp))
+                    if (engineD != null) Text("D ${engineD!!.toInt()} tok/s",
+                        color = HmLiveBlue, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.width(10.dp))
+                } else if (tokPerSec >= 1.5f) {
                     Text("${tokPerSec.toInt()} tok/s",
                         color = if (thinkPhase) HmPurple else HmLiveBlue,
                         fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
