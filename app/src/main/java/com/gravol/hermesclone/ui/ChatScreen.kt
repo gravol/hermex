@@ -138,6 +138,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableFloatStateOf
@@ -1436,9 +1437,17 @@ private val RE_NUMBER_MARKER = Regex("^(\\d+)[.)]\\s+")
  *  columns) instead of raw pipe text (shot official49-chat-scroll2.png). */
 @Composable
 private fun MdText(raw: String, onUrl: (String) -> Unit = {}, onUrlLong: (String) -> Unit = onUrl) {
-    val blocks = raw.split("```")
+    // vc142: stream-growth ANR fix. Streaming invalidates this group every flush
+    // tick (~25-40ms); before this, the WHOLE block list re-rendered each tick —
+    // SlotTable clear/gap-fill over thousands of slots per message = the 2026-12-11
+    // ANR trace (ComposerImpl.end → clearSlotGap → Arrays.fill @ MdText). Parse here
+    // stays O(content) cheap string work, but each block renders under a stable
+    // content key, so unchanged blocks skip recomposition entirely during growth;
+    // only the last (appending) block re-renders per tick.
+    val blocks = remember(raw) { raw.split("```") }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         blocks.forEachIndexed { i, block ->
+            key(i, block) {
             if (i % 2 == 1) {
                 // fenced code block — first line may be the language tag
                 val lines = block.lines()
@@ -1526,6 +1535,7 @@ private fun MdText(raw: String, onUrl: (String) -> Unit = {}, onUrlLong: (String
                     j = k
                 }
             }
+            } // key(i, block) — vc142 stable-content render boundary
         }
     }
 }
