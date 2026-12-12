@@ -4205,15 +4205,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val finalText = (pl?.get("text") as? JsonPrimitive)?.contentOrNull
                 flushStreamDeltas() // vc135: settle boundary — fallback content needs buffered deltas
                 val usage = pl?.get("usage") as? JsonObject
-                val line = usage?.let { u ->
-                    val m = (u["model"] as? JsonPrimitive)?.contentOrNull ?: ""
-                    val tot = (u["total"] as? JsonPrimitive)?.contentOrNull
+                //vc143: engine-exact tok/s straight from the serving engine's per-request timings
+                //(radiance `timings` block → tui_usage). Prefill = prompt_per_second up to TTFT,
+                //decode = predicted_per_second (thinking included; reasoning tokens ride the same
+                //generation phase). Absent for non-radiance routes → estimate chip stays the truth.
+                val eng = usage?.get("engine_timings") as? JsonObject
+                val engLine = eng?.let { e ->
+                    val p = (e["prompt_per_second"] as? JsonPrimitive)?.contentOrNull?.toFloatOrNull()
+                    val d = (e["predicted_per_second"] as? JsonPrimitive)?.contentOrNull?.toFloatOrNull()
                     when {
-                        m.isNotEmpty() && tot != null -> "${m} · ${tot} tok"
-                        m.isNotEmpty() -> m
+                        p != null && d != null -> " · P ${p.toInt()} · D ${d.toInt()} tok/s"
+                        d != null -> " · D ${d.toInt()} tok/s"
+                        p != null -> " · P ${p.toInt()} tok/s"
                         else -> null
                     }
                 }
+                val line = usage?.let { u ->
+                    val m = (u["model"] as? JsonPrimitive)?.contentOrNull ?: ""
+                    val tot = (u["total"] as? JsonPrimitive)?.intOrNull
+                    when {
+                        m.isNotEmpty() && tot != null -> "${m} · ${tot} tok${engLine ?: ""}"
+                        m.isNotEmpty() -> m + (engLine ?: "")
+                        else -> engLine
+                    }
+                } ?: engLine
                 _state.update { st ->
                     val s = st.chat.streaming
                     val done = (s ?: ChatMsg("s${System.nanoTime()}", "assistant", "")).copy(
