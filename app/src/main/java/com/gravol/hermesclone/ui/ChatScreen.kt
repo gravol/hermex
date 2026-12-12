@@ -291,8 +291,11 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
                     val wallSec = if (userTs != null && endTs != null)
                         (endTs - userTs).toInt().coerceAtLeast(0) else null
                     run.forEach { map[it.key] = TurnGroup(anchor, tools, hidden, wallSec) }
-                    val hideSet = if (live) run.dropLast(1).filter { it.content.isEmpty() && it.reasoning.isEmpty() }
-                                  else run.dropLast(1)
+                    // vc145 (Jeff 2026-12-12): no post-settle collapse — the app must read
+                    // like the CLI transcript (everything visible; thoughts collapsed to a
+                    // preview, tool pill one line), not fold into the official summary pill.
+                    // Only blank/tool-only round-trips stay hidden so no bare stamps render.
+                    val hideSet = run.dropLast(1).filter { it.content.isEmpty() && it.reasoning.isEmpty() }
                     hideSet.forEach { if (it.key != anchor) hiddenKeys += it.key } // anchor stays rendered (it carries the pill)
                 }
                 i = j
@@ -310,11 +313,10 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
             (m.role != MemoryNotes.ROLE || effPrefs.memoryUpdates) &&
             (
             m.role != "assistant" || m.content.isNotEmpty() || m.streaming ||
-                // vc100: while a turn streams, thought-only segment rows stay visible with
-                // their Thought card (Jeff: thinking must stay on screen as blocks, not one
-                // merged stream). Post-settle they fold away again (vc83: no bare Thought
-                // shells vs official).
-                (m.reasoning.isNotEmpty() && (chat.streaming != null || chat.running)) ||
+                // vc145 (Jeff 2026-12-12): thought rows stay on screen after the turn settles
+                // (CLI-style transcript) — collapsed to the 3-line preview, not dropped.
+                // While a turn streams they render in full as before (vc100).
+                m.reasoning.isNotEmpty() ||
                 (turnMap[m.key]?.let { it.anchor == m.key && it.tools.isNotEmpty() } == true))
     }.distinctBy { it.key }
     val totalItems = renderedMsgs.size + if (chat.streaming != null) 1 else 0
@@ -1865,12 +1867,13 @@ private fun MessageRow(
     }
     // vc109: never render a bare stamp — an assistant row with no body (blank content,
     // no tools, not streaming) has nothing to show; the official folds these away.
-    if (!msg.streaming && msg.content.isBlank() && turnTools.isEmpty()) return
+    // vc145: reasoning-only rows now DO have a body (the collapsed 3-line Thought).
+    if (!msg.streaming && msg.content.isBlank() && turnTools.isEmpty() && msg.reasoning.isBlank()) return
     // assistant
     Column(Modifier.fillMaxWidth()) {
         // vc49: thoughts render inline under a collapsible "Thought" heading (gray),
         // not a separate card (shot official49-chat-scroll2.png). Default collapsed.
-        if (showThinking && LocalChatShape.current.thoughtRow && msg.reasoning.isNotBlank() && (msg.content.isNotEmpty() || msg.streaming || turnTools.isNotEmpty())) {
+        if (showThinking && LocalChatShape.current.thoughtRow && msg.reasoning.isNotBlank() && (msg.content.isNotEmpty() || msg.streaming || turnTools.isNotEmpty() || !msg.streaming)) {
             // vc130 (Jeff 2026-12-10): CLI-style chronological layout. While a thought
             // streams it shows IN FULL — no cap, the transcript follows the bottom; when
             // the segment commits it collapses to a TWO-LINE preview; tap anywhere on the
@@ -1900,11 +1903,13 @@ private fun MessageRow(
                     )
                 }
                 if (!open) {
-                    // vc130: collapsed = two-line preview of the thought (tap expands).
+                    // vc130: collapsed = preview of the thought (tap expands). vc145 (Jeff
+                    // 2026-12-12): three lines instead of two — his explicit dial for the
+                    // app to read like a CLI transcript while staying glance-sized.
                     Text(
                         msg.reasoning,
                         color = HmTextMuted, fontSize = 12.sp, fontStyle = FontStyle.Italic,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        maxLines = 3, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(start = 20.dp, end = 8.dp, bottom = 4.dp),
                     )
                 }
