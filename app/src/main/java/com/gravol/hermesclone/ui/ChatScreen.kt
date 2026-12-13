@@ -825,6 +825,32 @@ fun ChatScreen(vm: AppViewModel, onBack: () -> Unit) {
     }
     if (chat.renameTarget) ChatRenameDialog(vm, chat.title)
 
+    // vc147: official mid-turn send sheet — a message typed while Hermes is working
+    // offers Steer / Send later / Stop and send instead of silently queueing.
+    chat.sendChoicePrompt?.let { pending ->
+        ModalBottomSheet(onDismissRequest = { vm.sendChoice("cancel", pending) }, containerColor = HmSurface) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
+                Text("Hermes is working", color = HmTextPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                Text(pending, color = HmTextMuted, fontSize = 14.sp,
+                    modifier = Modifier.padding(top = 6.dp, bottom = 16.dp))
+                androidx.compose.material3.FilledTonalButton(
+                    onClick = { vm.sendChoice("steer", pending) },
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    colors = androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(
+                        containerColor = HmLiveBlue.copy(alpha = 0.16f), contentColor = HmLiveBlue),
+                ) { Text("Steer current task", fontWeight = FontWeight.SemiBold) }
+                androidx.compose.material3.OutlinedButton(
+                    onClick = { vm.sendChoice("queue", pending) },
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                ) { Text("Send later", color = HmTextPrimary) }
+                TextButton(onClick = { vm.sendChoice("stop", pending) },
+                    modifier = Modifier.fillMaxWidth()) {
+                    Text("Stop and send", color = HmDanger, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+
     // vc49: "Add Reaction" emoji sheet (official49-react-picker.png)
     chat.reactionTargetKey?.let { key ->
         ReactionSheet(
@@ -2456,7 +2482,7 @@ private fun ChatComposer(
         val finalText = (listOf(t) + pend.map { it.sendText })
             .filter { it.isNotBlank() }.joinToString("\n")
         if (finalText.isBlank()) return
-        vm.sendPrompt(finalText)
+        vm.sendPrompt(finalText, userInitiated = true)
         vm.clearPendingAttachments()
         text = ""
         slashItems = emptyList()

@@ -181,6 +181,8 @@ data class ChatState(
     val workingSinceMs: Long? = null,
     /** prompts collected while a turn runs (client-side queue, official ChatQueuedPrompt) */
     val queued: List<com.gravol.hermesclone.model.QueuedPrompt> = emptyList(),
+    /** vc147: message typed mid-turn awaiting the Steer/Queue/Stop choice (official parity). */
+    val sendChoicePrompt: String? = null,
     /** composer text pushed back for Edit (official user-pill Edit); consumed by ChatComposer */
     val composerPrefill: String? = null,
     /** message whose reaction sheet is open */
@@ -3707,6 +3709,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         text: String,
         // skill scaffold rows are hidden in the official transcript (display_kind=hidden)
         showUserRow: Boolean = true,
+        // vc147: only the typed-composer send may open the Steer/Queue/Stop choice;
+        // internal sends (voice, skill, regenerate, queued flush) keep silent queueing
+        userInitiated: Boolean = false,
     ) {
         // vc91: barge-in — a new message cuts spoken replies
         runCatching { replyTts?.stop() }
@@ -3725,13 +3730,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (text.isBlank()) return
         if (chat.running) {
-            // working: collect in the queue bar instead of submitting
-            _state.update { st -> st.copy(chat = st.chat.copy(
-                queued = st.chat.queued + com.gravol.hermesclone.model.QueuedPrompt(
-                    id = "q${System.currentTimeMillis()}", text = text.trim(),
-                ),
-            )) }
-            persistQueue()
+            // working: vc147 typed sends offer the choice (official mid-turn sheet:
+            // steer / queue / stop-and-send); internal sends keep the old silent queue.
+            if (userInitiated) {
+                _state.update { it.copy(chat = it.chat.copy(sendChoicePrompt = text.trim())) }
+            } else {
+                _state.update { st -> st.copy(chat = st.chat.copy(
+                    queued = st.chat.queued + com.gravol.hermesclone.model.QueuedPrompt(
+                        id = "q${System.currentTimeMillis()}", text = text.trim(),
+                    ),
+                )) }
+                persistQueue()
+            }
             return
         }
         if (chat.sending) return
@@ -3775,6 +3785,75 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---- vc49 queue controls ----
+
+    /** vc147: mid-turn send choice (official: steer / queue / stop-and-send).
+     *  Consumption path: restore the typed text, apply the choice, clear the sheet.
+     *  On dismiss/cancel the text goes back to the composer unsent. */
+    fun sendChoice(mode: String, text: String?) {
+        val t = text?.trim() ?: ""
+        when (mode) {
+            "steer" -> if (t.isNotEmpty()) steerNow(t)
+            "queue" -> if (t.isNotEmpty()) {
+                _state.update { st -> st.copy(chat = st.chat.copy(queued = st.chat.queued +
+                    com.gravol.hermesclone.model.QueuedPrompt(
+                        id = "q${System.currentTimeMillis()}", text = t))) }
+                persistQueue()
+            }
+            "stop" -> {
+                stopTurn()
+                if (t.isNotEmpty()) {
+                    // marked so the stop-triggered resync does not resurrect the text;
+                    // the composer re-send would hit a just-interrupted session — instead
+                    // requeue it; it auto-submits once the interrupted turn settles.
+                    _state.update { st -> st.copy(chat = st.chat.copy(queued = st.chat.queued +
+                        com.gravol.hermesclone.model.QueuedPrompt(
+                            id = "q${System.currentTimeMillis()}", text = t))) }
+                    persistQueue()
+                }
+            }
+            "cancel" -> if (t.isNotEmpty()) _state.update { it.copy(chat = it.chat.copy(composerPrefill = t)) }
+        }
+        _state.update { it.copy(chat = it.chat.copy(sendChoicePrompt = null)) }
+    }
+
+    /** vc147: session.steer for a fresh (unqueued) mid-turn message — fenced like vc146.
+     *  On reject, falls back to the queue bar rather than losing the text. */
+    private fun steerNow(text: String) {
+        val chat = _state.value.chat
+        val w = ws ?: return run { enqueueOrError(text, null, "gateway offline") }
+        val short = chat.shortId ?: return run { enqueueOrError(text, null, "session not resumed") }
+        viewModelScope.launch {
+            var lastError: String? = null
+            repeat(2) {
+                val fence = runCatching { client?.mutationFence(short, chat.profile) }.getOrNull()
+                lastError = runCatching {
+                    w.rpc("session.steer", buildJsonObject {
+                        put("session_id", short); if (chat.profile.isNotBlank()) put("profile", chat.profile)
+                        if (fence != null) put("execution_generation", fence.second)
+                        put("text", text)
+                    })
+                    null
+                }.exceptionOrNull()?.message
+            }
+            if (lastError == null) {
+                _state.update { st -> st.copy(chat = st.chat.copy(
+                    messages = st.chat.messages + ChatMsg("u${System.currentTimeMillis()}", "user", text,
+                        ts = System.currentTimeMillis() / 1000),
+                )) }
+            } else {
+                enqueueOrError(text, null, "Steer failed: $lastError")
+            }
+        }
+    }
+
+    private fun enqueueOrError(text: String, ignored: Any?, err: String?) {
+        _state.update { st -> st.copy(chat = st.chat.copy(
+            queued = st.chat.queued + com.gravol.hermesclone.model.QueuedPrompt(
+                id = "q${System.currentTimeMillis()}", text = text),
+            error = err,
+        )) }
+        persistQueue()
+    }
 
     /** "Steer" on a queued prompt — session.steer {session_id,profile,text}
      *  VERIFIED live 2026-11-26 -> {status:"queued", text} (injects into the running turn). */
