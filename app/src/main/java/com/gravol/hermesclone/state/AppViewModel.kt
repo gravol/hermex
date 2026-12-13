@@ -1831,8 +1831,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // ── phase 4: model sheet ─────────────────────────────────────────
     // VERIFIED (live probe + server source methods_complete.py): model.options{profile,session_id?}
     // -> {model, provider, providers:[{slug,name,source,models:[str],is_current,...}]};
-    // switch = config.set{key:"model", value:"<model> --provider <slug|custom:slug> --session",
-    // session_id:<short>} -> {value, warning?}; JSON-RPC errors (e.g. 5001 unauthenticated) surface
+    // vc148: pick = session.mutate{operation:"model", payload:{model, provider:<slug|custom:slug>},
+    // expected_revision, expected_generation} -> receipt {status|confirm_required, revision};
+    // JSON-RPC errors (e.g. 5001 unauthenticated) surface
     // as failures with human-readable messages.
     fun openModelSheet() {
         val w = ws ?: return
@@ -1965,38 +1966,67 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return prov?.capabilities?.get(st.currentModel)
     }
 
+        /** vc148: model pick = revision-fenced `session.mutate operation:"model"` (payload
+     *  {model, provider}, confirm token on a guarded resend). The gateway refuses
+     *  `config.set key="model"` outright (4001 use_session_mutation_model, upstream
+     *  ae2fd61c508), so taps used to go nowhere — the reported "picker can't select".
+     *  Fence comes from the same mutation-snapshot read the rewind path uses. A guard
+     *  refusal answers confirm_required + the owner's one-time token; "Confirm switch"
+     *  resends the identical payload with payload.confirm = token (never a new pick).
+     *  Deferred = session busy, pick applies next turn. */
+    private val pendingModelConfirm = java.util.concurrent.ConcurrentHashMap<String, String>()
+
     fun pickModel(p: ModelProviderRow, model: String, confirmed: Boolean = false) {
         val w = ws ?: return
-        val sid = _state.value.chat.shortId ?: return
+        val chat = _state.value.chat
+        val sid = chat.shortId ?: return
         _state.update { st -> st.copy(modelSheet = st.modelSheet.copy(busy = true, note = null, pending = null)) }
         viewModelScope.launch {
+            val c = client
             val provVal = if (p.source == "hermes") p.slug else "custom:" + p.slug
+            val confirmKey = "$sid|$provVal|$model"
             runCatching {
-                w.rpc("config.set", buildJsonObject {
-                    put("key", "model")
-                    put("value", "$model --provider $provVal --session")
+                val fence = c?.mutationFence(sid, chat.profile)
+                    ?: error("session revision unavailable; reopen this chat")
+                val token = pendingModelConfirm[confirmKey]
+                w.rpc("session.mutate", buildJsonObject {
                     put("session_id", sid)
-                    if (confirmed) put("confirm_expensive_model", true)
+                    if (chat.profile.isNotBlank()) put("profile", chat.profile)
+                    put("request_id", java.util.UUID.randomUUID().toString())
+                    put("expected_revision", fence.first)
+                    put("expected_generation", fence.second)
+                    put("operation", "model")
+                    putJsonObject("payload") {
+                        put("model", model)
+                        put("provider", provVal)
+                        if (confirmed && token != null) put("confirm", token)
+                    }
                 }) as? JsonObject
             }.onSuccess { res ->
-                val newVal = (res?.get("value") as? JsonPrimitive)?.contentOrNull ?: model
-                val warn = (res?.get("warning") as? JsonPrimitive)?.contentOrNull
                 val needConfirm = (res?.get("confirm_required") as? JsonPrimitive)?.booleanOrNull == true
+                val status = (res?.get("status") as? JsonPrimitive)?.contentOrNull
+                val confirmToken = (res?.get("confirm") as? JsonPrimitive)?.contentOrNull
                 val msg = (res?.get("confirm_message") as? JsonPrimitive)?.contentOrNull
+                val deferred = status == "deferred"
+                val warn = (res?.get("warning") as? JsonPrimitive)?.contentOrNull
                 _state.update { st ->
                     val sheet = when {
-                        needConfirm -> st.modelSheet.copy(
-                            busy = false, note = msg, pending = p.slug to model,
-                        )
-                        !warn.isNullOrBlank() -> st.modelSheet.copy(
-                            busy = false, note = warn, currentModel = newVal,
-                        )
+                        (needConfirm || status == "confirmation_required") && confirmToken != null -> {
+                            pendingModelConfirm[confirmKey] = confirmToken
+                            st.modelSheet.copy(busy = false, note = msg, pending = p.slug to model)
+                        }
+                        deferred -> {
+                            st.modelSheet.copy(open = false, busy = false,
+                                note = "Scheduled for the next message")
+                        }
+                        !warn.isNullOrBlank() -> st.modelSheet.copy(busy = false, note = warn)
                         else -> st.modelSheet.copy(open = false, busy = false)
                     }
-                    // confirm_required = the server REFUSED the switch until confirmed;
-                    // updating the chip here made it show a model that was never applied
-                    // (Jeff: "model picker doesn't work" — chip changed, replies did not).
-                    val chat2 = if (needConfirm) st.chat else st.chat.copy(model = newVal)
+                    // chip moves only when the owner committed (server answers a receipt); a
+                    // confirm_required answer wrote NOTHING, so the chip must not move either
+                    // (old bug: chip changed, replies did not). Lazy truth arrives via session.info.
+                    val committed = !needConfirm && status != "confirmation_required" && !deferred
+                    val chat2 = if (committed) st.chat.copy(model = model) else st.chat
                     st.copy(chat = chat2, modelSheet = sheet)
                 }
             }.onFailure { e ->
@@ -2011,6 +2041,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val ms = _state.value.modelSheet
         val (slug, model) = ms.pending ?: return
         val p = ms.providers.firstOrNull { it.slug == slug } ?: return
+        // confirmed=true: present the owner's token verbatim (retained for the resend).
         pickModel(p, model, confirmed = true)
     }
 
