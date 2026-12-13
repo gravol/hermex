@@ -1454,17 +1454,168 @@ private fun ClarifyBody(vm: AppViewModel, srq: PendingSrq) {
 }
 
 
-// vc135: compiled once at class load. MdText runs on every streaming flush
-// recomposition and used to construct these per LINE — on a long reply that was
-// thousands of Regex constructions per second during dense delta bursts (input
-// ANR, 2026-12-10 trace: Recomposer.performRecompose → MessageRow → MdText).
-private val RE_FENCE_LANG = Regex("[a-zA-Z0-9+#-]*")
-private val RE_HEADING_FULL = Regex("^(#{1,6})\\s+(.*)$")
-private val RE_LIST_ITEM_STRIP = Regex("^([-*+]|\\d+[.)])\\s+")
-private val RE_HEADING_PREFIX = Regex("^(#{1,6})\\s+")
-private val RE_TABLE_SEP_CELL = Regex(":?-{2,}:?")
-private val RE_BULLET_MARKER = Regex("^[-*+]\\s+")
-private val RE_NUMBER_MARKER = Regex("^(\\d+)[.)]\\s+")
+// vc150: the vc142/vc145 ANR fixes stopped re-CONSTRUCTING regexes per line and
+// kept stable keys per block — but each rendered line still ran up to four ICU
+// regex CALLS inside the Compose measure pass, AND the whole line-walk re-ran
+// whenever its scope recomposed. 2026-12-13 crash trace (fresh vc149 install +
+// dex2oat busy): main thread parked in MatcherNative.setInputImpl (ICU JNI
+// ReleaseStringChars) behind RE_HEADING_FULL.find at ChatScreen.kt:1519. Fix:
+// character-walk parsing (no regex on the hot path) + parse results memoized per
+// block via remember(block), so an unchanged block never re-parses.
+/** Parse a non-fenced markdown block into typed chunks — pure string work, no regex. */
+private sealed interface MdChunk {
+    data class Heading(val level: Int, val text: String) : MdChunk
+    data class ItemList(val items: List<Pair<String, String>>) : MdChunk // marker -> body
+    data class Para(val text: String) : MdChunk
+    data class Table(val header: List<String>, val body: List<List<String>>) : MdChunk
+}
+
+/** vc150: "^#{1,6}\s+rest$" without regex — level 1..6, then at least ONE whitespace
+ *  (the old pattern's \s+; '#foo' has no whitespace after the hashes and stays prose),
+ *  then the heading text. */
+private fun headingLine(l: String): Pair<Int, String>? {
+    var k = 0
+    while (k < l.length && l[k] == '#') k++
+    if (k == 0 || k > 6) return null
+    var p = k
+    while (p < l.length && (l[p] == ' ' || l[p] == '\t')) p++
+    return if (p > k) k to l.substring(p) else null  // empty remainder allowed, old regex semantics
+}
+
+/** vc150: vc118 list-marker detection, character-walked (was two regexes, one call
+ *  PER line of every displayed message). "-"/"*"/"+" bullets, "N."/"N)" numbered —
+ *  exact parity with "^[-*+]\s+" / "^(\d+)[.)]\s+": at least one whitespace char
+ *  must DIRECTLY follow the marker (so "1.5 km" stays prose, not a list item). */
+private fun listMarker(line: String): String? {
+    val c = line.getOrNull(0) ?: return null
+    if ((c == '-' || c == '*' || c == '+') && line.length > 1 && (line[1] == ' ' || line[1] == '\t')) return "•"
+    var k = 0
+    while (k < line.length && line[k] in '0'..'9') k++
+    val p = k + 1
+    if (k > 0 && k < line.length && (line[k] == '.' || line[k] == ')') &&
+        p < line.length && (line[p] == ' ' || line[p] == '\t'))
+        return line.substring(0, k) + "."
+    return null
+}
+
+/** vc150: strips one list marker plus its following whitespace(s) — parity with
+ *  RE_LIST_ITEM_STRIP's "^([-*+]|\d+[.)])\s+" removal. */
+private fun stripListMarker(line: String): String {
+    val c = line.getOrNull(0) ?: return line
+    if ((c == '-' || c == '*' || c == '+') && line.length > 1 && (line[1] == ' ' || line[1] == '\t'))
+        return line.drop(2).trimStart()
+    var k = 0
+    while (k < line.length && line[k] in '0'..'9') k++
+    val p = k + 1
+    if (k > 0 && k < line.length && (line[k] == '.' || line[k] == ')') &&
+        p < line.length && (line[p] == ' ' || line[p] == '\t'))
+        return line.drop(p).trimStart()
+    return line
+}
+
+/** vc150: "^:---+:?" cell validator without regex (table-separator check). */
+private fun isSepCell(s0: String): Boolean {
+    val s = s0.trim()
+    var i = 0
+    if (s.isNotEmpty() && s[0] == ':') i = 1
+    var j = i
+    while (j < s.length && s[j] == '-') j++
+    if (j - i < 2) return false
+    return j == s.length || (j == s.length - 1 && s[j] == ':')
+}
+
+/** vc150: the language-tag check for the first line of a fenced block (was one regex
+ *  call per code block). Same ASCII set as the old [a-zA-Z0-9+#-]* pattern. */
+private fun isFenceLangTag(l: String): Boolean =
+    if (l.isEmpty()) true else l.all { (it in 'a'..'z') || (it in 'A'..'Z') || (it in '0'..'9') || it in "+#-" }
+
+/** vc150: pure line-walk replacing the composable-body walk (ANR hot path). */
+private fun mdChunks(block: String): List<MdChunk> {
+    val lines = block.lines()
+    val out = mutableListOf<MdChunk>()
+    var j = 0
+    while (j < lines.size) {
+        val l = lines[j].trim()
+        if (l.startsWith("|") && j + 1 < lines.size && isTableSep(lines[j + 1].trim())) {
+            val header = splitTableRow(l)
+            j += 2
+            val body = mutableListOf<List<String>>()
+            while (j < lines.size && lines[j].trim().startsWith("|")) {
+                body.add(splitTableRow(lines[j].trim()))
+                j++
+            }
+            out.add(MdChunk.Table(header, body))
+            continue
+        }
+        if (l.isBlank()) { j++; continue }
+        val h = headingLine(l)
+        if (h != null) {
+            out.add(MdChunk.Heading(h.first, h.second)); j++; continue
+        }
+        val marker = listMarker(l)
+        if (marker != null) {
+            val items = mutableListOf<Pair<String, String>>()
+            var k2 = j
+            while (k2 < lines.size) {
+                val m = listMarker(lines[k2].trim()) ?: break
+                items.add(m to stripListMarker(lines[k2].trim()))
+                k2++
+            }
+            out.add(MdChunk.ItemList(items)); j = k2; continue
+        }
+        // vc150: paragraph = consecutive plain lines joined into one Text; a heading
+        // line always starts a new paragraph (vc150: any leading '#', matching the
+        // old RE_HEADING_PREFIX break semantics closely enough for real replies).
+        val para = StringBuilder()
+        var k3 = j
+        while (k3 < lines.size) {
+            val pl = lines[k3].trim()
+            if (pl.isBlank() || listMarker(pl) != null ||
+                (pl.startsWith("#") && headingLine(pl) != null) || pl.startsWith("|")) break
+            if (para.isNotEmpty()) para.append('\n')
+            para.append(pl)
+            k3++
+        }
+        // vc150: the walk MUST make forward progress every iteration. A line starting
+        // with "|" that fails the separator test (table not confirmed) used to break
+        // the paragraph loop immediately with k3 == j — infinite ANR loop in the walk
+        // (both old and new versions carried it). If no chunk was consumed, skip one line.
+        if (k3 <= j) k3 = j + 1
+        else out.add(MdChunk.Para(para.toString()))
+        j = k3
+    }
+    return out
+}
+
+/** vc150: render the memoized parse — no string walking inside the composition. */
+@Composable
+private fun MdChunks(chunks: List<MdChunk>, onUrl: (String) -> Unit, onUrlLong: (String) -> Unit) {
+    chunks.forEach { chunk ->
+        when (chunk) {
+            is MdChunk.Table -> { TableCard(chunk.header, chunk.body); Spacer(Modifier.height(4.dp)) }
+            is MdChunk.Heading -> LinkableText(inlineMd(chunk.text), onUrl, onUrlLong, color = HmTextPrimary,
+                fontSize = (19 - chunk.level).coerceIn(14, 18).sp,
+                fontWeight = FontWeight.Bold, lineHeight = 24.sp,
+                modifier = Modifier.padding(top = 4.dp))
+            is MdChunk.ItemList -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                chunk.items.forEach { (mk, body) ->
+                    Row(Modifier.fillMaxWidth()) {
+                        ListMarkerCell(mk)
+                        LinkableText(inlineMd(body), onUrl, onUrlLong, color = HmTextPrimary,
+                            fontSize = 17.sp, lineHeight = 25.5.sp,
+                            modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+            is MdChunk.Para -> LinkableText(inlineMd(chunk.text), onUrl, onUrlLong, color = HmTextPrimary,
+                fontSize = 17.sp, lineHeight = 25.5.sp)
+        }
+    }
+}
+
+private fun isTableSep(line: String): Boolean =
+    line.startsWith("|") && line.endsWith("|") &&
+        line.trim('|').split('|').all { isSepCell(it) }
 
 /** Minimal markdown: fenced ``` blocks, **bold**, `inline code`, and — vc49 —
  *  pipe tables rendered as rounded cards (header #131331 / body #070727, centered
@@ -1485,7 +1636,7 @@ private fun MdText(raw: String, onUrl: (String) -> Unit = {}, onUrlLong: (String
             if (i % 2 == 1) {
                 // fenced code block — first line may be the language tag
                 val lines = block.lines()
-                val code = if (lines.firstOrNull()?.matches(RE_FENCE_LANG) == true)
+                val code = if (lines.firstOrNull()?.let { isFenceLangTag(it) } == true)
                     lines.drop(1).joinToString("\n") else block.trim()
                 Box(
                     Modifier
@@ -1497,86 +1648,20 @@ private fun MdText(raw: String, onUrl: (String) -> Unit = {}, onUrlLong: (String
                     Text(code, color = HmTextPrimary, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                 }
             } else {
-                // non-code block: walk lines, collecting pipe-table runs into cards
-                val lines = block.lines()
-                var j = 0
-                while (j < lines.size) {
-                    val l = lines[j].trim()
-                    if (l.startsWith("|") && j + 1 < lines.size && isTableSep(lines[j + 1].trim())) {
-                        val header = splitTableRow(l)
-                        j += 2
-                        val body = mutableListOf<List<String>>()
-                        while (j < lines.size && lines[j].trim().startsWith("|")) {
-                            body.add(splitTableRow(lines[j].trim()))
-                            j++
-                        }
-                        TableCard(header, body)
-                        Spacer(Modifier.height(4.dp))
-                        continue
-                    }
-                    if (l.isBlank()) { j++; continue }
-                    // markdown heading (# … ######): strip markers, render bold+larger
-                    val h = RE_HEADING_FULL.find(l)
-                    if (h != null) {
-                        val level = h.groupValues[1].length
-                        LinkableText(inlineMd(h.groupValues[2]), onUrl, onUrlLong, color = HmTextPrimary,
-                            fontSize = (19 - level).coerceIn(14, 18).sp,
-                            fontWeight = FontWeight.Bold, lineHeight = 24.sp,
-                            modifier = Modifier.padding(top = 4.dp))
-                        j++
-                        continue
-                    }
-                    // vc118: real lists (official: bullet dot / number + hanging indent).
-                    // Before this, "- item" / "1. item" rendered as literal marker text.
-                    val marker = listMarker(l)
-                    if (marker != null) {
-                        val items = mutableListOf<Pair<String, String>>()
-                        var k = j
-                        while (k < lines.size) {
-                            val m = listMarker(lines[k].trim()) ?: break
-                            items.add(m to lines[k].trim().replaceFirst(RE_LIST_ITEM_STRIP, ""))
-                            k++
-                        }
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items.forEach { (mk, body) ->
-                                Row(Modifier.fillMaxWidth()) {
-                                    ListMarkerCell(mk)
-                                    LinkableText(inlineMd(body), onUrl, onUrlLong, color = HmTextPrimary,
-                                        fontSize = 17.sp, lineHeight = 25.5.sp,
-                                        modifier = Modifier.weight(1f))
-                                }
-                            }
-                        }
-                        j = k
-                        continue
-                    }
-                    // vc118: paragraph = consecutive plain lines joined into one Text
-                    // (blank lines separate); per-line Texts used to collapse spacing.
-                    val para = StringBuilder()
-                    var k = j
-                    while (k < lines.size) {
-                        val pl = lines[k].trim()
-                        if (pl.isBlank() || listMarker(pl) != null ||
-                            RE_HEADING_PREFIX.matches(pl) || pl.startsWith("|")) break
-                        if (para.isNotEmpty()) para.append('\n')
-                        para.append(pl)
-                        k++
-                    }
-                    // vc81: official body pitch measured 56.5px @density356 on the
-                    // matched session = 25.4dp ≈ 17sp × 1.5 (clone was 54px/24sp)
-                    LinkableText(inlineMd(para.toString()), onUrl, onUrlLong, color = HmTextPrimary,
-                        fontSize = 17.sp, lineHeight = 25.5.sp)
-                    j = k
-                }
+                // vc150: parse under remember(block) — ANR-class hot path: the line
+                // walk + chunk build runs ONCE per distinct block text instead of
+                // every recomposition of every displayed message (2026-12-13 trace:
+                // main thread in ICU regex JNI behind inner-measure MessageRow).
+                val chunks = remember(block) { mdChunks(block) }
+                MdChunks(chunks, onUrl, onUrlLong)
             }
             } // key(i, block) — vc142 stable-content render boundary
         }
     }
 }
 
-private fun isTableSep(line: String): Boolean =
-    line.startsWith("|") && line.endsWith("|") &&
-        line.trim('|').split('|').all { it.trim().matches(RE_TABLE_SEP_CELL) }
+// vc150: isTableSep now lives above the MdText body, character-walked (duplicate
+// deleted here — RE_TABLE_SEP_CELL is gone).
 
 /** vc67: downsample attachment bytes to ~300px for the composer chip thumbnail. */
 private fun decodeThumbBitmap(bytes: ByteArray): androidx.compose.ui.graphics.ImageBitmap? =
@@ -1615,12 +1700,9 @@ private fun TableCard(header: List<String>, body: List<List<String>>) {
     }
 }
 
-/** vc118: list marker for a line — "•" for -,*,+ bullets, "N." for numbered runs. */
-private fun listMarker(line: String): String? {
-    if (RE_BULLET_MARKER.containsMatchIn(line)) return "•"
-    val n = RE_NUMBER_MARKER.find(line) ?: return null
-    return n.groupValues[1] + "."
-}
+/** vc150: listMarker was moved above, char-walked (regex-free hot path — old version
+ *  here still referenced the deleted RE_BULLET_MARKER/RE_NUMBER_MARKER and shadowed
+ *  the new one anyway; nothing else needed it). */
 
 /** vc118: hanging-indent marker column — gray dot for bullets, number for lists. */
 @Composable
