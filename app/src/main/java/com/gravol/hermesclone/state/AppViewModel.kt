@@ -3786,18 +3786,31 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { st -> st.copy(chat = st.chat.copy(queued = st.chat.queued.filterNot { it.id == id })) }
         persistQueue()
         viewModelScope.launch {
-            runCatching {
-                w.rpc("session.steer", buildJsonObject {
-                    put("session_id", short); if (chat.profile.isNotBlank()) put("profile", chat.profile); put("text", q.text)
-                })
-            }.onSuccess {
+            // vc146: the 2026-12-10 gateway update fenced session.steer like session.interrupt —
+            // the canonical dispatcher REFUSES a missing execution_generation with a bare
+            // 4001 invalid_params (verified live 2026-12-13), so bare {session_id,profile,text}
+            // steer silently failed. Read the live fence from mutation-snapshot (same source as
+            // the vc128 Stop fix) and pass it; retry once on a fence race.
+            var lastError: String? = null
+            repeat(2) {
+                val fence = runCatching { client?.mutationFence(short, chat.profile) }.getOrNull()
+                lastError = runCatching {
+                    w.rpc("session.steer", buildJsonObject {
+                        put("session_id", short); if (chat.profile.isNotBlank()) put("profile", chat.profile)
+                        if (fence != null) put("execution_generation", fence.second)
+                        put("text", q.text)
+                    })
+                    null
+                }.exceptionOrNull()?.message
+            }
+            if (lastError == null) {
                 _state.update { st -> st.copy(chat = st.chat.copy(
                     messages = st.chat.messages + ChatMsg("u${System.currentTimeMillis()}", "user", q.text,
                         ts = System.currentTimeMillis() / 1000),
                 )) }
-            }.onFailure { e ->
+            } else {
                 _state.update { st -> st.copy(chat = st.chat.copy(
-                    queued = st.chat.queued + q, error = e.message,
+                    queued = st.chat.queued + q, error = lastError,
                 )) }
                 persistQueue()
             }
