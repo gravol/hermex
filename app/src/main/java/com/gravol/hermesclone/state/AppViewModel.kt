@@ -1950,6 +1950,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         leverRpc("reasoning", if (cur.isNotBlank() && cur != "none") "none" else lastReasoningLevel)
     }
 
+    // vc149: model-name tap cycles the effort level. `medium` is intentionally
+    // skipped — swiftfly routes 400 on it (verified 2026-12-13), so the cycle is
+    // low -> high -> xhigh -> off, wrapping.
+    private val effortCycle = listOf("low", "high", "xhigh", "none")
+    fun cycleReasoning() {
+        val cur = _state.value.modelSheet.levers.reasoningEffort
+        val next = if (cur == "none") "low"
+        else effortCycle.getOrNull(effortCycle.indexOf(cur) + 1) ?: "low"
+        if (next != "none") lastReasoningLevel = next
+        leverRpc("reasoning", next)
+    }
+
     fun toggleFast() {
         leverRpc("fast", if (_state.value.modelSheet.levers.fast) "normal" else "fast")
     }

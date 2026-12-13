@@ -14,8 +14,8 @@ android {
         applicationId = "com.gravol.hermesclone"
         minSdk = 26
         targetSdk = 35
-        versionCode = 148
-        versionName = "0.5.98"
+        versionCode = 149
+        versionName = "0.5.99"
     }
 
 

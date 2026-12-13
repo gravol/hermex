@@ -1064,7 +1064,8 @@ private fun ModelSheet(vm: AppViewModel, ms: ModelSheetState) {
             Text("Model", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = HmTextPrimary,
                 modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             // vc98: current-model card (official parity) — model name + provider + chevron.
-            // Tapping scrolls the accordion below to the current provider.
+            // vc149: the tap cycles the reasoning effort (low->high->xhigh->off);
+            // the provider accordion below is tapped from the provider row.
             if (ms.currentModel.isNotBlank()) {
                 val currentSlug = ms.providers.firstOrNull { it.isCurrent }?.slug
                 Row(
@@ -1073,14 +1074,17 @@ private fun ModelSheet(vm: AppViewModel, ms: ModelSheetState) {
                         .background(HmSheetSurface)
                         .border(1.dp, HmCardBorder, RoundedCornerShape(12.dp))
                         .neonGlow(RoundedCornerShape(12.dp))
-                        .clickable(enabled = currentSlug != null) { vm.toggleProvider(currentSlug!!) }
+                        .clickable(enabled = currentSlug != null) { vm.cycleReasoning() }
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(modelDisplayName(ms.currentModel), fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold, color = HmTextPrimary)
-                        Text(ms.currentProvider, fontSize = 12.sp, color = HmTextMuted)
+                        val lv = ms.levers
+                        val effort = (lv.reasoningEffort.ifBlank { "provider default" })
+                            .let { if (it == "none") "thinking off" else it }
+                        Text("${ms.currentProvider} · ${modelDisplayName(effort)}", fontSize = 12.sp, color = HmTextMuted)
                     }
                     Icon(Icons.Outlined.ChevronRight, contentDescription = null,
                         tint = HmTextMuted, modifier = Modifier.size(18.dp))
