@@ -45,6 +45,6 @@ class InlineMediaTest {
         assertEquals(false, InlineMedia.isImageExt("/a/b.md"))
         assertEquals(false, InlineMedia.isImageExt("/a/b"))          // no ext -> file
         assertEquals(false, InlineMedia.isImageExt("/a/b."))         // trailing dot edge
-        assertEquals(false, InlineMedia.isImageExt("/dir.png/file")) // dot in dir name -> ext is "png/file" -> file
+        assertEquals(false, InlineMedia.isImageExt("/dir.png/file")) // dot in dir name -> ext is "png/file" -> file card (correct)
     }
 }
