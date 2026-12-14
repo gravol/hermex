@@ -1711,14 +1711,9 @@ private fun MediaViewerDialog(bmp: android.graphics.Bitmap, path: String, onDism
             // scale=1 letterbox value (maxPan=0) and pan was coerceIn'd back to zero.
             fun liveMaxPanX(s: Float) = ((drawnW * s - vw).coerceAtLeast(0f)) / 2f
             fun liveMaxPanY(s: Float) = ((drawnH * s - vh).coerceAtLeast(0f)) / 2f
-            // also clamp when a pinch shrinks scale (bounds shrink under us)
-            LaunchedEffect(scale) {
-                if (scale <= 1.05f) { panX = 0f; panY = 0f }
-                else {
-                    panX = panX.coerceIn(-liveMaxPanX(scale), liveMaxPanX(scale))
-                    panY = panY.coerceIn(-liveMaxPanY(scale), liveMaxPanY(scale))
-                }
-            }
+            // vc157: NO async clamping — it fought the synchronous focal adjustment
+            // mid-pinch and snapped the image (the "jumps around"). Reset at zoom-out
+            // happens inline in the gesture loop instead.
             Image(bmp.asImageBitmap(), contentDescription = null,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize()
@@ -1759,15 +1754,25 @@ private fun MediaViewerDialog(bmp: android.graphics.Bitmap, path: String, onDism
                                         val cx = vw / 2f; val cy = vh / 2f
                                         val mx = (pressed[0].position.x + pressed[1].position.x) / 2f
                                         val my = (pressed[0].position.y + pressed[1].position.y) / 2f
-                                        // With graphicsLayer center origin, scaling s0->s1 moves
-                                        // viewport point p by (1 - s1/s0)*(p - c); apply the
-                                        // inverse to the translation so p visually stays put.
-                                        panX += (mx - cx) * (1f - s1 / s0)
-                                        panY += (my - cy) * (1f - s1 / s0)
+                                        // vc157 FIX: full inverse of the center-origin scale.
+                                        // Keeping viewport point p visually fixed means
+                                        // t1 = t0 + (p - c)(s0 - s1). vc156 used (1 - s1/s0),
+                                        // which is only right at s0=1; every zoomed pinch left
+                                        // residual drift that accumulated into "jumps around"
+                                        // and pinned the far edge out of reach.
+                                        panX += (mx - cx) * (s0 - s1)
+                                        panY += (my - cy) * (s0 - s1)
                                         scale = s1
                                     }
                                 }
                                 lastDist = d
+                                if (scale <= 1.05f) { panX = 0f; panY = 0f }
+                                else {
+                                    // synchronous clamp — bounds shrink as you zoom back out
+                                    val bx = liveMaxPanX(scale); val by = liveMaxPanY(scale)
+                                    panX = panX.coerceIn(-bx, bx)
+                                    panY = panY.coerceIn(-by, by)
+                                }
                             } else {
                                 val p = ev.changes[0].position
                                 // single finger down-or-continue: track drag for pan + tap test
