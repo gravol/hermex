@@ -1711,6 +1711,11 @@ private fun MediaViewerDialog(bmp: android.graphics.Bitmap, path: String, onDism
             // scale=1 letterbox value (maxPan=0) and pan was coerceIn'd back to zero.
             fun liveMaxPanX(s: Float) = ((drawnW * s - vw).coerceAtLeast(0f)) / 2f
             fun liveMaxPanY(s: Float) = ((drawnH * s - vh).coerceAtLeast(0f)) / 2f
+            // vc158: over-pan margin (Jeff: zoomed image should be able to rise off the
+            // bottom edge, leaving blank space below it). 20% of the smaller dimension
+            // gives room to park the image off-edge; NOT spring-loaded — the bounds are
+            // live per-event, so async springs would fight the gesture mid-pinch.
+            val overPad = 0.2f * minOf(vw, vh)
             // vc157: NO async clamping — it fought the synchronous focal adjustment
             // mid-pinch and snapped the image (the "jumps around"). Reset at zoom-out
             // happens inline in the gesture loop instead.
@@ -1769,7 +1774,7 @@ private fun MediaViewerDialog(bmp: android.graphics.Bitmap, path: String, onDism
                                 if (scale <= 1.05f) { panX = 0f; panY = 0f }
                                 else {
                                     // synchronous clamp — bounds shrink as you zoom back out
-                                    val bx = liveMaxPanX(scale); val by = liveMaxPanY(scale)
+                                    val bx = liveMaxPanX(scale) + overPad; val by = liveMaxPanY(scale) + overPad
                                     panX = panX.coerceIn(-bx, bx)
                                     panY = panY.coerceIn(-by, by)
                                 }
@@ -1778,8 +1783,8 @@ private fun MediaViewerDialog(bmp: android.graphics.Bitmap, path: String, onDism
                                 // single finger down-or-continue: track drag for pan + tap test
                                 if (downX == 0f && downY == 0f && !hadPan) { downX = p.x; downY = p.y }
                                 if (hadPan) {
-                                    // continued drag => pan delta (clamp to LIVE bounds)
-                                    val mx = liveMaxPanX(scale); val my = liveMaxPanY(scale)
+                                    // continued drag => pan delta (clamp to LIVE bounds + over-pan pad)
+                                    val mx = liveMaxPanX(scale) + overPad; val my = liveMaxPanY(scale) + overPad
                                     panX = (panX + (p.x - lastPanX)).coerceIn(-mx, mx)
                                     panY = (panY + (p.y - lastPanY)).coerceIn(-my, my)
                                 }
