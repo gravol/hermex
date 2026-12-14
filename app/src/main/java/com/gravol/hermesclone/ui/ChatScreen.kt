@@ -1685,20 +1685,39 @@ private fun MediaLineCard(path: String) {
     }
 }
 
-/** vc152: fullscreen image viewer — pinch to zoom, tap to close (custom, none in official). */
+/** vc154: fullscreen viewer — pinch to zoom, drag to pan, tap or X to close.
+ *  Pan is clamped to the drawn image bounds (accounting for ContentScale.Fit
+ *  letterboxing) so you can never drag the picture off into the black. Custom,
+ *  none in official. */
 @Composable
 private fun MediaViewerDialog(bmp: android.graphics.Bitmap, path: String, onDismiss: () -> Unit) {
     BackHandler { onDismiss() }
     var scale by remember { mutableFloatStateOf(1f) }
+    var panX by remember { mutableFloatStateOf(0f) }
+    var panY by remember { mutableFloatStateOf(0f) }
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss,
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
+        androidx.compose.foundation.layout.BoxWithConstraints(
+            Modifier.fillMaxSize().background(Color.Black)) {
+            val vw = constraints.maxWidth.toFloat()
+            val vh = constraints.maxHeight.toFloat()
+            // Drawn size of the Fit-letterboxed image at scale 1, then zoomed.
+            val k = minOf(vw / bmp.width, vh / bmp.height)
+            val drawnW = bmp.width * k
+            val drawnH = bmp.height * k
+            val spanW = drawnW * scale
+            val spanH = drawnH * scale
+            val maxPanX = ((spanW - vw).coerceAtLeast(0f)) / 2f
+            val maxPanY = ((spanH - vh).coerceAtLeast(0f)) / 2f
             Image(bmp.asImageBitmap(), contentDescription = null,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize()
-                    .graphicsLayer { scaleX = scale; scaleY = scale })
-            // vc153: pinch zoom that STAYS zoomed when fingers lift; only a true
-            // single tap (no move, never pinched) closes. Escape hatches: X button.
+                    .graphicsLayer {
+                        scaleX = scale; scaleY = scale
+                        translationX = panX; translationY = panY
+                    })
+            // Pointer handling: >=2 fingers pinch (scale); 1 finger drags (pan).
+            // A clean tap (no move, no pinch) closes. Any drag keeps zoom.
             Box(Modifier.fillMaxSize()
                 .pointerInput(Unit) {
                     awaitEachGesture {
@@ -1707,6 +1726,9 @@ private fun MediaViewerDialog(bmp: android.graphics.Bitmap, path: String, onDism
                         var moved = false
                         var downX = 0f
                         var downY = 0f
+                        var lastPanX = 0f
+                        var lastPanY = 0f
+                        var hadPan = false
                         while (true) {
                             val ev = awaitPointerEvent()
                             val pressed = ev.changes.filter { it.pressed }
@@ -1716,17 +1738,24 @@ private fun MediaViewerDialog(bmp: android.graphics.Bitmap, path: String, onDism
                                 val dx = pressed[0].position.x - pressed[1].position.x
                                 val dy = pressed[0].position.y - pressed[1].position.y
                                 val d = kotlin.math.sqrt(dx * dx + dy * dy)
-                                if (lastDist > 0f && d > 0f) scale = (scale * d / lastDist).coerceIn(1f, 5f)
+                                if (lastDist > 0f && d > 0f) scale = (scale * d / lastDist).coerceIn(1f, 6f)
                                 lastDist = d
+                                if (scale <= 1.05f) { panX = 0f; panY = 0f } // no offset when fully out
                             } else {
-                                if (lastDist > 0f) { lastDist = 0f; moved = true }
                                 val p = ev.changes[0].position
-                                if (downX == 0f && downY == 0f) { downX = p.x; downY = p.y }
+                                if (hadPan) {
+                                    // continued single-finger drag => pan delta
+                                    panX = (panX + (p.x - lastPanX)).coerceIn(-maxPanX, maxPanX)
+                                    panY = (panY + (p.y - lastPanY)).coerceIn(-maxPanY, maxPanY)
+                                    moved = true
+                                }
+                                if (!hadPan) { if (downX == 0f && downY == 0f) { downX = p.x; downY = p.y } }
                                 val mx = p.x - downX; val my = p.y - downY
                                 if (mx * mx + my * my > 144) moved = true
+                                lastPanX = p.x; lastPanY = p.y; hadPan = true
                             }
                         }
-                        // finger-up: close only on a plain tap (no pinch history, no drag).
+                        // finger-up: close only on a plain tap (never pinched, never moved).
                         if (!pinched && !moved) onDismiss()
                     }
                 })
@@ -1742,7 +1771,7 @@ private fun MediaViewerDialog(bmp: android.graphics.Bitmap, path: String, onDism
                             tint = Color.White)
                     }
                 }
-                Text("${"%.0f".format(scale * 100)}% · tap to close, X for always",
+                Text("${"%.0f".format(scale * 100)}% · pinch/drag to move · tap to close",
                     color = Color(0xAAFFFFFF), fontSize = 11.sp,
                     modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp))
             }
