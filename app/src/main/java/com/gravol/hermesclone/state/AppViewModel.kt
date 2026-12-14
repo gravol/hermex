@@ -412,7 +412,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // only complete after app restart). Log.w to logcat HMTRACE: guard drops, flush deltas,
     // ws close/reconnect. Off unless traceBuild=true — flip for diagnosis runs only.
     private val traceBuild = true
-    private fun trace(msg: String) { if (traceBuild) android.util.Log.w("HMTRACE", msg) }
+    private fun trace(msg: String) {
+        if (traceBuild) android.util.Log.w("HMTRACE", msg)
+        // vc161: mirror connect-phase timing into the in-app debug ring (Settings ▸
+        // Debug ▸ export) so a remote user's slow/connect can be read without logcat.
+        if (msg.startsWith("connect:")) com.gravol.hermesclone.util.DebugLog.log(
+            com.gravol.hermesclone.util.DebugLog.APP, "[timing] $msg")
+    }
     private val traceCounts = java.util.concurrent.ConcurrentHashMap<String, Int>()
     private var traceLastSummaryMs = 0L
     private fun traceEvent(kind: String) {
@@ -1158,9 +1164,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         viewModelScope.launch {
+            // vc161: connect-phase timing (Jeff: "takes 15-20s to connect"). Each phase
+            // logs its elapsed ms so a cold start on-device pinpoints the slow step
+            // instead of guessing. Removed or kept quiet once root cause is fixed.
+            val t0 = System.currentTimeMillis()
+            trace("connect: begin url=${gw.baseUrl}")
             // 1) basic-auth login → hermes_session_rt cookie
             c.login(gw.username, gw.password)
                 .onFailure {
+                    trace("connect: login FAILED after ${System.currentTimeMillis() - t0}ms")
                     _state.update {
                         it.copy(
                             phase = ConnPhase.DISCONNECTED,
@@ -1170,6 +1182,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     return@launch
                 }
+            trace("connect: login ${System.currentTimeMillis() - t0}ms")
             _state.update { it.copy(statusText = "Loading profiles…") }
             // 2) profiles (REST, CONTRACT.md)
             val profiles = c.profiles().getOrElse { emptyList() }
@@ -1189,6 +1202,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { it.copy(sourceCounts = mapOf("cron" to cron, "kanban" to kan)) }
             }
             // 3) WS ticket + ticket WebSocket
+            trace("connect: profiles ${System.currentTimeMillis() - t0}ms")
             _state.update { it.copy(statusText = "Opening live connection…") }
             val ticketRes = c.wsTicket()
             if (ticketRes.isFailure) {
@@ -1200,10 +1214,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             val (ticket, sig) = ticketRes.getOrThrow()
+            trace("connect: wsTicket ${System.currentTimeMillis() - t0}ms")
             openWs(c, gw, ticket, sig)
             // 4) sessions for every profile (first page)
             _state.update { it.copy(statusText = "Loading sessions…") }
-            profiles.forEach { p -> loadPage(p.name, offset = 0, replace = true) }
+            for (p in profiles) {
+                val lp = System.currentTimeMillis()
+                loadPage(p.name, offset = 0, replace = true)
+                trace("connect: loadPage ${p.name} ${System.currentTimeMillis() - lp}ms")
+            }
+            trace("connect: LIVE ${System.currentTimeMillis() - t0}ms")
             _state.update { it.copy(statusText = "", phase = ConnPhase.LIVE) }
             startPingLoop()
             // vc78: a notification tap queued a session link while we were connecting —
@@ -1330,9 +1350,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         viewModelScope.launch {
+            val tw0 = System.currentTimeMillis()
             w.connect()
             try {
                 w.awaitOpen()
+                trace("connect: ws open ${System.currentTimeMillis() - tw0}ms")
             } catch (e: Exception) {
                 if (!manualDisconnect) {
                     _state.update {
@@ -1343,6 +1365,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             handshake(w)
+            trace("connect: handshake done ${System.currentTimeMillis() - tw0}ms")
         }
     }
 
