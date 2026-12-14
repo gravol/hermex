@@ -47,7 +47,12 @@ object InlineMedia {
         return bmp
     }
 
-    /** Pull the path out of a `MEDIA:<path>` line. Null when it isn't one. */
+    /** Pull the path out of a `MEDIA:<path>` line. Null when it isn't one.
+     *  vc160: SPACE-AWARE. The token scan cut at the first space, which 404s any
+     *  filename with spaces ( Jeff's "download failed" note). Bare lines now take the
+     *  whole remainder as the path when it starts like a path (/ ~ .), trimming
+     *  wrapper ticks/quotes and prose tails; quote/backtick-wrapped captures still
+     *  stop at their closer. */
     fun pathOf(line: String): String? {
         var l = line.trim()
         // tolerate a wrapping tick/quote (mirrors ArtifactExtractor's capture groups)
@@ -56,14 +61,16 @@ object InlineMedia {
         var i = 5 + 1 // len("MEDIA:")
         // skip wrapping tokenizers sometimes add: space, backtick, quotes
         while (i < l.length && (l[i] == ' ' || l[i] == '\t' || l[i] == '`' || l[i] == '"' || l[i] == '\'')) i++
-        val start = i
-        while (i < l.length && !l[i].isWhitespace() && l[i] != '`' && l[i] != '"' && l[i] != '\'') i++
-        var end = i
+        if (i >= l.length) return null
+        var path = l.substring(i)
+        // bare remainder becomes the path (spaces inside are legal filenames)
+        val comma = path.indexOf(", ")
+        if (comma >= 0) path = path.substring(0, comma) // "…/b.png, ok." -> keep just the path
+        path = path.trim().trimEnd('`', '"', '\'')
         // strip sentence punctuation after the token ("...see MEDIA:/a/b.jpg.")
-        while (end > start && (l[end - 1] == '.' || l[end - 1] == ',' || l[end - 1] == ';' ||
-                l[end - 1] == ':' || l[end - 1] == '!' || l[end - 1] == '?')) end--
-        if (end <= start) return null
-        val path = l.substring(start, end)
+        while (path.isNotEmpty() && (path.last() == '.' || path.last() == ',' || path.last() == ';' ||
+                path.last() == ':' || path.last() == '!' || path.last() == '?')) path = path.dropLast(1).trimEnd()
+        if (path.isEmpty()) return null
         // must look like a path — stops prose like "MEDIA:some idea" becoming a fetch
         return if (path[0] == '/' || path[0] == '~' || path[0] == '.') path else null
     }

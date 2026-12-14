@@ -34,6 +34,17 @@ class InlineMediaTest {
         assertNull(InlineMedia.pathOf("MEDIA:"))
     }
 
+    @Test fun vc160_spacesInPath() {
+        // the note-send bug: "download failed" on any filename with spaces
+        assertEquals("/vault/my note.md", InlineMedia.pathOf("MEDIA:/vault/my note.md"))
+        assertEquals("/a/my report.pdf", InlineMedia.pathOf("MEDIA:/a/my report.pdf"))
+        assertEquals("/a/b c.png", InlineMedia.pathOf("`MEDIA:/a/b c.png`"))
+        assertEquals("/a/b c.png", InlineMedia.pathOf("MEDIA:'/a/b c.png'"))
+        // prose tail after a spaced path still splits at ", "
+        assertEquals("/a/b c.png", InlineMedia.pathOf("MEDIA:/a/b c.png, ok"))
+        assertEquals("/a/b.png", InlineMedia.pathOf("MEDIA:/a/b.png, here you go."))
+    }
+
     @Test fun vc159_imageExtensionSplit() {
         // inline-rendered
         assertEquals(true, InlineMedia.isImageExt("/a/b.png"))
