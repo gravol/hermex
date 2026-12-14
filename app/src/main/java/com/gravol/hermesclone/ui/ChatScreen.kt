@@ -1697,33 +1697,54 @@ private fun MediaViewerDialog(bmp: android.graphics.Bitmap, path: String, onDism
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize()
                     .graphicsLayer { scaleX = scale; scaleY = scale })
-            // two-finger pinch -> scale around center; single tap closes. Custom input:
-            // no library gesture manager needed, so nothing experimental to opt into.
+            // vc153: pinch zoom that STAYS zoomed when fingers lift; only a true
+            // single tap (no move, never pinched) closes. Escape hatches: X button.
             Box(Modifier.fillMaxSize()
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         var lastDist = 0f
-                        var consumed = true
-                        while (consumed) {
+                        var pinched = false
+                        var moved = false
+                        var downX = 0f
+                        var downY = 0f
+                        while (true) {
                             val ev = awaitPointerEvent()
-                            if (ev.changes.count { it.pressed } >= 2) {
-                                val dx = ev.changes[0].position.x - ev.changes[1].position.x
-                                val dy = ev.changes[0].position.y - ev.changes[1].position.y
+                            val pressed = ev.changes.filter { it.pressed }
+                            if (pressed.isEmpty()) break
+                            if (pressed.size >= 2) {
+                                pinched = true
+                                val dx = pressed[0].position.x - pressed[1].position.x
+                                val dy = pressed[0].position.y - pressed[1].position.y
                                 val d = kotlin.math.sqrt(dx * dx + dy * dy)
                                 if (lastDist > 0f && d > 0f) scale = (scale * d / lastDist).coerceIn(1f, 5f)
                                 lastDist = d
-                            } else lastDist = 0f
-                            consumed = ev.changes.any { it.pressed }
+                            } else {
+                                if (lastDist > 0f) { lastDist = 0f; moved = true }
+                                val p = ev.changes[0].position
+                                if (downX == 0f && downY == 0f) { downX = p.x; downY = p.y }
+                                val mx = p.x - downX; val my = p.y - downY
+                                if (mx * mx + my * my > 144) moved = true
+                            }
                         }
-                        onDismiss() // all fingers up: close (covers tap too)
+                        // finger-up: close only on a plain tap (no pinch history, no drag).
+                        if (!pinched && !moved) onDismiss()
                     }
                 })
             Column(Modifier.fillMaxWidth().align(Alignment.BottomCenter)
-                .background(Color(0x99000000)).padding(10.dp)) {
-                Text(path.substringAfterLast('/'), color = Color.White, fontSize = 12.sp,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${"%.0f".format(scale * 100)}% · tap to close",
-                    color = Color(0xAAFFFFFF), fontSize = 11.sp)
+                .background(Color(0x99000000))) {
+                Box(Modifier.fillMaxWidth()) {
+                    Text(path.substringAfterLast('/'), color = Color.White, fontSize = 12.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.align(Alignment.CenterStart)
+                            .padding(start = 12.dp, end = 48.dp))
+                    IconButton(onClick = onDismiss, modifier = Modifier.align(Alignment.CenterEnd)) {
+                        Icon(Icons.Filled.Close, contentDescription = "Close image viewer",
+                            tint = Color.White)
+                    }
+                }
+                Text("${"%.0f".format(scale * 100)}% · tap to close, X for always",
+                    color = Color(0xAAFFFFFF), fontSize = 11.sp,
+                    modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp))
             }
         }
     }
