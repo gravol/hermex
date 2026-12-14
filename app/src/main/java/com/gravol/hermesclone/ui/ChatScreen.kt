@@ -1748,7 +1748,25 @@ private fun MediaViewerDialog(bmp: android.graphics.Bitmap, path: String, onDism
                                 val dx = pressed[0].position.x - pressed[1].position.x
                                 val dy = pressed[0].position.y - pressed[1].position.y
                                 val d = kotlin.math.sqrt(dx * dx + dy * dy)
-                                if (lastDist > 0f && d > 0f) scale = (scale * d / lastDist).coerceIn(1f, 6f)
+                                if (lastDist > 0f && d > 0f) {
+                                    // vc156 FIX: focal zoom — the pinch midpoint stays FIXED
+                                    // across the scale change. Old behavior scaled around the
+                                    // screen center, so pinching anywhere off-center teleported
+                                    // the image to a "random spot" (then clamp snapped it).
+                                    val s0 = scale
+                                    val s1 = (s0 * d / lastDist).coerceIn(1f, 6f)
+                                    if (s1 != s0) {
+                                        val cx = vw / 2f; val cy = vh / 2f
+                                        val mx = (pressed[0].position.x + pressed[1].position.x) / 2f
+                                        val my = (pressed[0].position.y + pressed[1].position.y) / 2f
+                                        // With graphicsLayer center origin, scaling s0->s1 moves
+                                        // viewport point p by (1 - s1/s0)*(p - c); apply the
+                                        // inverse to the translation so p visually stays put.
+                                        panX += (mx - cx) * (1f - s1 / s0)
+                                        panY += (my - cy) * (1f - s1 / s0)
+                                        scale = s1
+                                    }
+                                }
                                 lastDist = d
                             } else {
                                 val p = ev.changes[0].position
