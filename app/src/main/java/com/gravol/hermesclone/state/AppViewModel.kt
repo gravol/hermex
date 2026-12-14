@@ -408,6 +408,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // Revert: git revert the vc135 commit.
     private val pendingText = StringBuilder()
     private val pendingReasoning = StringBuilder()
+    // vc151 TRACE: streaming-freeze forensics (2026-12-13 report: mid-answer freeze, text
+    // only complete after app restart). Log.w to logcat HMTRACE: guard drops, flush deltas,
+    // ws close/reconnect. Off unless traceBuild=true — flip for diagnosis runs only.
+    private val traceBuild = true
+    private fun trace(msg: String) { if (traceBuild) android.util.Log.w("HMTRACE", msg) }
+    private val traceCounts = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private var traceLastSummaryMs = 0L
+    private fun traceEvent(kind: String) {
+        if (!traceBuild) return
+        traceCounts[kind] = (traceCounts[kind] ?: 0) + 1
+        val now = System.currentTimeMillis()
+        if (now - traceLastSummaryMs > 2_000) {
+            val snap = traceCounts.entries.sortedBy { it.key }.joinToString(" ") { "${it.key}=${it.value}" }
+            if (snap.isNotBlank()) { trace("summary: $snap"); traceLastSummaryMs = now }
+        }
+    }
     // deltas arrive on the OkHttp WS reader thread; the flush ticker runs on main —
     // both touch the buffers, so guard with one lock.
     private val streamBufLock = Any()
@@ -427,7 +443,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             t = pendingText.toString(); pendingText.setLength(0)
             r = pendingReasoning.toString(); pendingReasoning.setLength(0)
         }
+        traceEvent("flush")
         if (t.isEmpty() && r.isEmpty()) return
+        val before = _state.value.chat.streaming?.content?.length ?: 0
         _state.update { st ->
             val s = st.chat.streaming ?: ChatMsg("s${System.nanoTime()}", "assistant", "", streaming = true)
             st.copy(chat = st.chat.copy(streaming = s.copy(
@@ -435,6 +453,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 reasoning = s.reasoning + r,
             )))
         }
+        trace("flush applied text=${t.length} reason=${r.length} chat=${_state.value.chat.longId.takeLast(6)} before=$before after=${before + t.length}")
     }
     private fun resetStreamBuffers() {
         streamFlushJob?.cancel()
@@ -1124,6 +1143,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         teardownWs()
         val c = GatewayClient(gw.baseUrl)
         client = c
+        com.gravol.hermesclone.util.InlineMedia.gateway = c // vc152: inline `MEDIA:` images in chat
         _state.update {
             it.copy(
                 activeGateway = gw,
@@ -4300,18 +4320,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val dSeg = (pl?.get("segment") as? JsonPrimitive)?.intOrNull
                 val dOff = (pl?.get("offset") as? JsonPrimitive)?.content?.toLongOrNull()
                 // Frame for a different turn than the one we hold (stale state after a drop)
-                if (dTurn != null && streamTurnId != null && dTurn != streamTurnId) return
+                if (dTurn != null && streamTurnId != null && dTurn != streamTurnId) {
+                    trace("delta drop:turn want=$dTurn hold=$streamTurnId")
+                    return
+                }
                 // Segment jumped ahead (missed a seal) or fell behind (re-sent seal): resync or drop
                 if (dSeg != null) {
                     if (dSeg > streamSeg) { streamSeg = dSeg; streamSegOffset = 0L }
-                    else if (dSeg < streamSeg) return
+                    else if (dSeg < streamSeg) { trace("delta drop:seg want=$dSeg hold=$streamSeg"); return }
                 }
                 if (dOff != null) {
-                    if (dOff < streamSegOffset) return // already applied — drop the re-send
-                    if (dOff > streamSegOffset) streamSegOffset = dOff // gap: adopt, resync baseline
+                    if (dOff < streamSegOffset) { traceEvent("deltaDropOff"); return } // already applied — drop the re-send
+                    if (dOff > streamSegOffset) { trace("delta resync:off adopt $dOff > $streamSegOffset"); streamSegOffset = dOff } // gap: adopt, resync baseline
                 }
-                if (t == null) return // segment boundary marker — no text to append
+                if (t == null) { traceEvent("deltaNoText"); return } // segment boundary marker — no text to append
                 streamSegOffset += t.length // Kotlin String.length IS UTF-16 code units
+                traceEvent("delta")
                 synchronized(streamBufLock) { pendingText.append(t) } // vc135: buffered, flushed ≤40ms (vc141)
                 scheduleStreamFlush()
             }

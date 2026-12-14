@@ -106,6 +106,7 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.GraphicEq
@@ -116,6 +117,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextLayoutResult
 import com.gravol.hermesclone.util.LinkPreviewFetcher
 import com.gravol.hermesclone.util.LinkPreviewRules
+import com.gravol.hermesclone.util.InlineMedia
 import com.gravol.hermesclone.util.MemoryNotes
 import androidx.compose.material.icons.outlined.ArrowForwardIos
 import androidx.compose.material.icons.outlined.ExpandMore
@@ -166,6 +168,9 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -1468,6 +1473,8 @@ private sealed interface MdChunk {
     data class ItemList(val items: List<Pair<String, String>>) : MdChunk // marker -> body
     data class Para(val text: String) : MdChunk
     data class Table(val header: List<String>, val body: List<List<String>>) : MdChunk
+    // vc152: `MEDIA:/abs/path` line -> inline image card (custom addition, not parity)
+    data class Media(val path: String) : MdChunk
 }
 
 /** vc150: "^#{1,6}\s+rest$" without regex — level 1..6, then at least ONE whitespace
@@ -1548,6 +1555,13 @@ private fun mdChunks(block: String): List<MdChunk> {
             continue
         }
         if (l.isBlank()) { j++; continue }
+        // vc152: `MEDIA:/abs/path` -> inline image. startsWith guard first (one string
+        // compare on non-matching lines), tolerating a leading tick like InlineMedia does.
+        val m0 = if (l.startsWith("`")) l.removePrefix("`").trimStart() else l
+        if (m0.startsWith("MEDIA:")) {
+            val mp = InlineMedia.pathOf(l)
+            if (mp != null) { out.add(MdChunk.Media(mp)); j++; continue }
+        }
         val h = headingLine(l)
         if (h != null) {
             out.add(MdChunk.Heading(h.first, h.second)); j++; continue
@@ -1572,6 +1586,8 @@ private fun mdChunks(block: String): List<MdChunk> {
             val pl = lines[k3].trim()
             if (pl.isBlank() || listMarker(pl) != null ||
                 (pl.startsWith("#") && headingLine(pl) != null) || pl.startsWith("|")) break
+            // vc152: a MEDIA line splits the paragraph (renders as an image card)
+            if (pl.removePrefix("`").trimStart().startsWith("MEDIA:") && InlineMedia.pathOf(pl) != null) break
             if (para.isNotEmpty()) para.append('\n')
             para.append(pl)
             k3++
@@ -1609,8 +1625,114 @@ private fun MdChunks(chunks: List<MdChunk>, onUrl: (String) -> Unit, onUrlLong: 
             }
             is MdChunk.Para -> LinkableText(inlineMd(chunk.text), onUrl, onUrlLong, color = HmTextPrimary,
                 fontSize = 17.sp, lineHeight = 25.5.sp)
+            is MdChunk.Media -> MediaLineCard(chunk.path)
         }
     }
+}
+
+/** vc152: `MEDIA:` line -> bordered image card; tap opens the fullscreen viewer.
+ *  Bytes come from the gateway (/api/files/download, same source as artifact
+ *  thumbnails), decoded on Dispatchers.IO with a sampled cap. Failure -> honest
+ *  "unavailable" row instead of an empty box. Custom addition — the official
+ *  app shows an artifact chip only. */
+@Composable
+private fun MediaLineCard(path: String) {
+    var state by remember(path) { mutableStateOf<InlineMediaSpec>(InlineMediaSpec.Loading) }
+    LaunchedEffect(path) {
+        state = InlineMediaSpec.Loading
+        // vc152 streaming guard: while a reply is still streaming the MEDIA line grows
+        // char-by-char (new path string -> LaunchedEffect restarts). The tiny delay lets
+        // the line settle so we fetch ONCE instead of one 404 per flush tick.
+        kotlinx.coroutines.delay(400)
+        val bmp = withContext(Dispatchers.IO) {
+            com.gravol.hermesclone.util.InlineMedia.fetchBitmap(path)
+        }
+        state = bmp?.let { InlineMediaSpec.Loaded(it) } ?: InlineMediaSpec.Failed
+    }
+    when (val s = state) {
+        InlineMediaSpec.Loading -> Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                .background(HmToolPill).padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp,
+                color = HmTextMuted, trackColor = Color.Transparent)
+            Spacer(Modifier.width(10.dp))
+            Text("Loading image…", color = HmTextMuted, fontSize = 13.sp)
+        }
+        is InlineMediaSpec.Loaded -> {
+            var viewer by remember { mutableStateOf(false) }
+            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                .border(1.dp, HmBorder, RoundedCornerShape(12.dp))
+                .background(HmToolPill)
+                .clickable { viewer = true }) {
+                Image(s.bmp.asImageBitmap(),
+                    contentDescription = "Image: ${path.substringAfterLast('/')}",
+                    contentScale = ContentScale.FillWidth,
+                    modifier = Modifier.fillMaxWidth())
+            }
+            if (viewer) MediaViewerDialog(s.bmp, path, onDismiss = { viewer = false })
+        }
+        InlineMediaSpec.Failed -> Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                .background(HmToolPill).padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.Image, null, tint = HmTextMuted, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(10.dp))
+            Text("Image unavailable: ${path.substringAfterLast('/')}",
+                color = HmTextMuted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        else -> {} // sealed exhaustiveness
+    }
+}
+
+/** vc152: fullscreen image viewer — pinch to zoom, tap to close (custom, none in official). */
+@Composable
+private fun MediaViewerDialog(bmp: android.graphics.Bitmap, path: String, onDismiss: () -> Unit) {
+    BackHandler { onDismiss() }
+    var scale by remember { mutableFloatStateOf(1f) }
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            Image(bmp.asImageBitmap(), contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize()
+                    .graphicsLayer { scaleX = scale; scaleY = scale })
+            // two-finger pinch -> scale around center; single tap closes. Custom input:
+            // no library gesture manager needed, so nothing experimental to opt into.
+            Box(Modifier.fillMaxSize()
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        var lastDist = 0f
+                        var consumed = true
+                        while (consumed) {
+                            val ev = awaitPointerEvent()
+                            if (ev.changes.count { it.pressed } >= 2) {
+                                val dx = ev.changes[0].position.x - ev.changes[1].position.x
+                                val dy = ev.changes[0].position.y - ev.changes[1].position.y
+                                val d = kotlin.math.sqrt(dx * dx + dy * dy)
+                                if (lastDist > 0f && d > 0f) scale = (scale * d / lastDist).coerceIn(1f, 5f)
+                                lastDist = d
+                            } else lastDist = 0f
+                            consumed = ev.changes.any { it.pressed }
+                        }
+                        onDismiss() // all fingers up: close (covers tap too)
+                    }
+                })
+            Column(Modifier.fillMaxWidth().align(Alignment.BottomCenter)
+                .background(Color(0x99000000)).padding(10.dp)) {
+                Text(path.substringAfterLast('/'), color = Color.White, fontSize = 12.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("${"%.0f".format(scale * 100)}% · tap to close",
+                    color = Color(0xAAFFFFFF), fontSize = 11.sp)
+            }
+        }
+    }
+}
+
+private sealed interface InlineMediaSpec {
+    data object Loading : InlineMediaSpec
+    data class Loaded(val bmp: android.graphics.Bitmap) : InlineMediaSpec
+    data object Failed : InlineMediaSpec
 }
 
 private fun isTableSep(line: String): Boolean =
