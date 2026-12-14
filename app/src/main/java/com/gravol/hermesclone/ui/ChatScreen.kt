@@ -1701,14 +1701,24 @@ private fun MediaViewerDialog(bmp: android.graphics.Bitmap, path: String, onDism
             Modifier.fillMaxSize().background(Color.Black)) {
             val vw = constraints.maxWidth.toFloat()
             val vh = constraints.maxHeight.toFloat()
-            // Drawn size of the Fit-letterboxed image at scale 1, then zoomed.
+            // Drawn size of the Fit-letterboxed image at scale 1.
             val k = minOf(vw / bmp.width, vh / bmp.height)
             val drawnW = bmp.width * k
+              .let { if (it <= 0f) 1f else it } // avoid 0/0 if a 1px tile ever lands here
             val drawnH = bmp.height * k
-            val spanW = drawnW * scale
-            val spanH = drawnH * scale
-            val maxPanX = ((spanW - vw).coerceAtLeast(0f)) / 2f
-            val maxPanY = ((spanH - vh).coerceAtLeast(0f)) / 2f
+            // vc155 FIX: bounds must be computed LIVE from the current scale state at
+            // each event — a val captured at composition time stays pinned to the
+            // scale=1 letterbox value (maxPan=0) and pan was coerceIn'd back to zero.
+            fun liveMaxPanX(s: Float) = ((drawnW * s - vw).coerceAtLeast(0f)) / 2f
+            fun liveMaxPanY(s: Float) = ((drawnH * s - vh).coerceAtLeast(0f)) / 2f
+            // also clamp when a pinch shrinks scale (bounds shrink under us)
+            LaunchedEffect(scale) {
+                if (scale <= 1.05f) { panX = 0f; panY = 0f }
+                else {
+                    panX = panX.coerceIn(-liveMaxPanX(scale), liveMaxPanX(scale))
+                    panY = panY.coerceIn(-liveMaxPanY(scale), liveMaxPanY(scale))
+                }
+            }
             Image(bmp.asImageBitmap(), contentDescription = null,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize()
@@ -1740,18 +1750,18 @@ private fun MediaViewerDialog(bmp: android.graphics.Bitmap, path: String, onDism
                                 val d = kotlin.math.sqrt(dx * dx + dy * dy)
                                 if (lastDist > 0f && d > 0f) scale = (scale * d / lastDist).coerceIn(1f, 6f)
                                 lastDist = d
-                                if (scale <= 1.05f) { panX = 0f; panY = 0f } // no offset when fully out
                             } else {
                                 val p = ev.changes[0].position
+                                // single finger down-or-continue: track drag for pan + tap test
+                                if (downX == 0f && downY == 0f && !hadPan) { downX = p.x; downY = p.y }
                                 if (hadPan) {
-                                    // continued single-finger drag => pan delta
-                                    panX = (panX + (p.x - lastPanX)).coerceIn(-maxPanX, maxPanX)
-                                    panY = (panY + (p.y - lastPanY)).coerceIn(-maxPanY, maxPanY)
-                                    moved = true
+                                    // continued drag => pan delta (clamp to LIVE bounds)
+                                    val mx = liveMaxPanX(scale); val my = liveMaxPanY(scale)
+                                    panX = (panX + (p.x - lastPanX)).coerceIn(-mx, mx)
+                                    panY = (panY + (p.y - lastPanY)).coerceIn(-my, my)
                                 }
-                                if (!hadPan) { if (downX == 0f && downY == 0f) { downX = p.x; downY = p.y } }
-                                val mx = p.x - downX; val my = p.y - downY
-                                if (mx * mx + my * my > 144) moved = true
+                                val tdx = p.x - downX; val tdy = p.y - downY
+                                if (tdx * tdx + tdy * tdy > 144) moved = true
                                 lastPanX = p.x; lastPanY = p.y; hadPan = true
                             }
                         }
