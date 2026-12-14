@@ -33,4 +33,18 @@ class InlineMediaTest {
         assertNull(InlineMedia.pathOf("- point with MEDIA:/x.png mid-sentence"))
         assertNull(InlineMedia.pathOf("MEDIA:"))
     }
+
+    @Test fun vc159_imageExtensionSplit() {
+        // inline-rendered
+        assertEquals(true, InlineMedia.isImageExt("/a/b.png"))
+        assertEquals(true, InlineMedia.isImageExt("/a/b.JPG"))
+        assertEquals(true, InlineMedia.isImageExt("~/photo.jpeg"))
+        assertEquals(true, InlineMedia.isImageExt("MEDIA:x.webp"))
+        // tap-to-download file card
+        assertEquals(false, InlineMedia.isImageExt("/a/b.pdf"))
+        assertEquals(false, InlineMedia.isImageExt("/a/b.md"))
+        assertEquals(false, InlineMedia.isImageExt("/a/b"))          // no ext -> file
+        assertEquals(false, InlineMedia.isImageExt("/a/b."))         // trailing dot edge
+        assertEquals(false, InlineMedia.isImageExt("/dir.png/file")) // dot in dir name -> ext is "png/file" -> file
+    }
 }

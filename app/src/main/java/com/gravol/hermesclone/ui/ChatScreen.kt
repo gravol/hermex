@@ -107,6 +107,7 @@ import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.DocumentScanner
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.GraphicEq
@@ -1637,6 +1638,8 @@ private fun MdChunks(chunks: List<MdChunk>, onUrl: (String) -> Unit, onUrlLong: 
  *  app shows an artifact chip only. */
 @Composable
 private fun MediaLineCard(path: String) {
+    // vc159: non-image extensions get the tap-to-download file card instead.
+    if (!com.gravol.hermesclone.util.InlineMedia.isImageExt(path)) { FileLineCard(path); return }
     var state by remember(path) { mutableStateOf<InlineMediaSpec>(InlineMediaSpec.Loading) }
     LaunchedEffect(path) {
         state = InlineMediaSpec.Loading
@@ -1685,6 +1688,62 @@ private fun MediaLineCard(path: String) {
     }
 }
 
+/** vc159: non-image `MEDIA:` line -> file chip. Tap fetches the bytes from the
+ *  gateway, caches them locally, and hands them to the Android share sheet so Jeff
+ *  can open/save/forward anywhere. Custom addition beyond official parity. */
+@Composable
+private fun FileLineCard(path: String) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val fileName = path.substringAfterLast('/').ifBlank { path }
+    var busy by remember(path) { mutableStateOf(false) }
+    var error by remember(path) { mutableStateOf<String?>(null) }
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            .background(HmToolPill)
+            .clickable(enabled = !busy) {
+                busy = true; error = null
+                scope.launch {
+                    val bytes = withContext(Dispatchers.IO) {
+                        com.gravol.hermesclone.util.InlineMedia.fetchBytes(path)
+                    }
+                    if (bytes == null) {
+                        busy = false; error = "download failed"; return@launch
+                    }
+                    // cache under cacheDir/hermex_files so FileProvider can hand a URI out
+                    val dir = java.io.File(ctx.cacheDir, "hermex_files").apply { mkdirs() }
+                    val f = java.io.File(dir, fileName)
+                    val ok = runCatching { f.writeBytes(bytes); true }.getOrDefault(false)
+                    if (!ok) { busy = false; error = "save failed"; return@launch }
+                    val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", f)
+                    val mime = android.webkit.MimeTypeMap.getSingleton()
+                        .getMimeTypeFromExtension(f.extension.lowercase()) ?: "*/*"
+                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                        type = mime
+                        putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                        addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    runCatching { ctx.startActivity(android.content.Intent.createChooser(send, "Open $fileName")) }
+                    busy = false
+                }
+            }
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        if (busy) {
+            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp,
+                color = HmTextMuted, trackColor = Color.Transparent)
+        } else {
+            Icon(Icons.Filled.InsertDriveFile, null, tint = HmTextMuted, modifier = Modifier.size(18.dp))
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(fileName, color = HmTextPrimary, fontSize = 14.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(error ?: if (busy) "Downloading…" else "Tap to download",
+                color = if (error != null) Color(0xFFE57373) else HmTextMuted, fontSize = 12.sp)
+        }
+    }
+}
 /** vc154: fullscreen viewer — pinch to zoom, drag to pan, tap or X to close.
  *  Pan is clamped to the drawn image bounds (accounting for ContentScale.Fit
  *  letterboxing) so you can never drag the picture off into the black. Custom,

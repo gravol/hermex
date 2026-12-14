@@ -20,6 +20,23 @@ object InlineMedia {
     @Volatile
     var gateway: com.gravol.hermesclone.net.GatewayClient? = null
 
+    /** vc159: true when the MEDIA path looks like an image we can inline-render.
+     *  Anything else renders as a tap-to-download file card. */
+    fun isImageExt(path: String): Boolean {
+        val i = path.lastIndexOf('.')
+        if (i < 0 || i == path.length - 1) return false
+        return when (path.substring(i + 1).lowercase()) {
+            "jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif" -> true
+            else -> false
+        }
+    }
+
+    /** vc159: raw bytes for a non-image file (no bitmap caching — these are saved as-is). */
+    suspend fun fetchBytes(path: String): ByteArray? {
+        val g = gateway ?: return null
+        return g.mediaBytes(path)
+    }
+
     /** Cache-or-fetch one image. Null on any failure (gateway down, 404, bad bytes). */
     suspend fun fetchBitmap(path: String): android.graphics.Bitmap? {
         peek(path)?.let { return it }
