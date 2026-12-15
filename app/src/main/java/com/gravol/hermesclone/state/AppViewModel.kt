@@ -414,7 +414,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val traceBuild = true
     private fun trace(msg: String) {
         if (traceBuild) android.util.Log.w("HMTRACE", msg)
-        // vc161: mirror connect-phase timing into the in-app debug ring (Settings ▸
+        // vc161: mirror connect-phase timing into the in-app debug ring (0.6.64) (Settings ▸
         // Debug ▸ export) so a remote user's slow/connect can be read without logcat.
         if (msg.startsWith("connect:")) com.gravol.hermesclone.util.DebugLog.log(
             com.gravol.hermesclone.util.DebugLog.APP, "[timing] $msg")
@@ -1554,6 +1554,31 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                                 val rmethod = (el["method"] as? JsonPrimitive)?.contentOrNull ?: return@forEach
                                 addPendingSrq(rid, rmethod, el["params"] as? JsonObject ?: JsonObject(emptyMap()))
                             }
+                        }
+                        // vc162: APPLY the replayed frames. events_since returns the missed
+                        // events (each a params dict {type, session_id, payload, seq}, in seq
+                        // order) and the old code threw them away — a mid-turn socket drop then
+                        // left the live row frozen (lost reasoning/message deltas) until a later
+                        // refetch. Debug export 20261214-185442: 3b384d's 16:26 turn generated
+                        // 5387 chars of reasoning the phone never saw across two reconnects.
+                        // Dispatched through handleEvent: watermark advances, delta segment/offset
+                        // guards drop re-sends, message.complete settles the row.
+                        val replayEvents = since["events"] as? JsonArray
+                        if (replayEvents != null && replayEvents.isNotEmpty()) {
+                            var applied = 0
+                            for (el in replayEvents) {
+                                if (el !is JsonObject) continue
+                                val t = (el["type"] as? JsonPrimitive)?.contentOrNull ?: continue
+                                val esid = (el["session_id"] as? JsonPrimitive)?.contentOrNull
+                                val epayload = el["payload"] ?: JsonObject(emptyMap())
+                                val eseq = (el["seq"] as? JsonPrimitive)?.content?.toLongOrNull()
+                                runCatching { handleEvent(t, esid, epayload, eseq) }
+                                applied++
+                            }
+                            com.gravol.hermesclone.util.DebugLog.log(
+                                com.gravol.hermesclone.util.DebugLog.APP,
+                                "[replay] applied $applied/${replayEvents.size} events chat=${chatSid.take(12)}",
+                            )
                         }
                     }
                 }
