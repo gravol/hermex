@@ -36,8 +36,10 @@ import kotlinx.coroutines.delay
  * vc140: '80s tube character — living noise, unstable brightness, restless raster.
  * vc141: owner verdict 'faint, looks good — amp it up 20% across the board':
  * single master gain (AMP=1.2) on every DYNAMIC term — flicker depths, sag,
- * grain weight, raster wobble, band shimmer. Static structure (scanline base,
- * gaps, vignette, edge glow) untouched. One knob, future tunes included.
+ * grain weight, raster wobble, band shimmer.
+ * 2026-12-18: Neon CRT only — AMP=0.84, grain 96→67, edge halo 0x38→0x27
+ * (~30% reductions). Other palettes keep vc141; static scanline base/gaps/vignette
+ * remain untouched.
  *
  * Owner directive: real CRTs — '80s sets especially — "never have perfect straight
  * lines or perfect brightness consistency." vc138's overlay had the right pieces
@@ -93,9 +95,14 @@ fun CrtOverlay(modifier: Modifier = Modifier) {
         label = "crt-wobble",
     )
     val twoPi = (2 * PI).toFloat()
-    // Master gain on all dynamic terms (vc141 owner directive: +20% across
-    // the board). Static structure stays put; retune = change this one number.
-    val AMP = 1.2f
+    // 2026-12-18 Neon CRT tune: soften the tube-edge halo, background breathing,
+    // and grain by ~30%. Palette signature keeps Yellow CRT and custom palettes
+    // on the existing vc141 settings.
+    val palette = LocalAppPalette.current
+    val isNeonCrt = palette.background == 0xFF020A04L && palette.accent == 0xFF39FF14L
+    val AMP = if (isNeonCrt) 0.84f else 1.2f
+    val GRAIN_ALPHA = if (isNeonCrt) 67 else 96       // 96 * 0.70 = 67.2
+    val EDGE_GLOW_ALPHA = if (isNeonCrt) 0x27L else 0x38L // 56 -> 39 ≈ 30% less
 
     // Hold-sag events: random every 6-14s, 130-250ms, -2..-5% brightness,
     // attack/hold/release envelope. Reads as flyback/B+ instability, not a pulse.
@@ -132,13 +139,13 @@ fun CrtOverlay(modifier: Modifier = Modifier) {
     // vc142: phosphor family derived from the theme accent (0xAARRGGBB Long):
     // main phosphor, hot speckle (40% blend to white), dark tint (0.22x),
     // near-black (0.08x), black. Theme-agnostic — Neon CRT and Yellow CRT share it.
-    val accent = LocalAppPalette.current.accent
+    val accent = palette.accent
     val ar = ((accent shr 16) and 0xFF).toInt()
     val ag = ((accent shr 8) and 0xFF).toInt()
     val ab = (accent and 0xFF).toInt()
     // Grain tiles: five variants, built ONCE per accent. Fine phosphor speckle +
     // scattered brighter static clusters ('80s amp noise ran heavier than vc138's).
-    val grainTiles = remember(accent) {
+    val grainTiles = remember(accent, GRAIN_ALPHA) {
         val tile = 160
         val rng = Random(20261210)
         val colors = intArrayOf(
@@ -178,7 +185,7 @@ fun CrtOverlay(modifier: Modifier = Modifier) {
                 isFilterBitmap = false   // keep the grain high-frequency and crisp
                 isAntiAlias = false
                 shader = BitmapShader(bmp, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
-                alpha = 96               // per-frame alpha ripples with `flicker`
+                alpha = GRAIN_ALPHA        // per-frame alpha ripples with `flicker`
             }
             Triple(paint, Matrix(), Offset(rng.nextInt(tile).toFloat(), rng.nextInt(tile).toFloat()))
         }
@@ -225,7 +232,7 @@ fun CrtOverlay(modifier: Modifier = Modifier) {
                 matrix.setTranslate(baseOff.x + drift, baseOff.y + drift * 0.6f)
                 val shader = paint.shader
                 if (shader != null) shader.setLocalMatrix(matrix)
-                paint.alpha = (96 * flicker).toInt()
+                paint.alpha = (GRAIN_ALPHA * flicker).toInt()
                 canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, paint)
             }
             // Barely-there corner vignette (vc138 value — kept; adds tube-edge
@@ -235,11 +242,11 @@ fun CrtOverlay(modifier: Modifier = Modifier) {
                 center = Offset(size.width / 2f, size.height / 2f),
                 radius = maxOf(size.width, size.height) * 0.82f,
             ))
-            // Phosphor bleed at the tube edge (vc138/vc121 strength — kept):
-            // the signature halo hugging the screen border, in the theme's phosphor.
+            // Phosphor bleed at the tube edge. Neon CRT uses the 2026-12-18
+            // reduced halo; other palettes keep the vc138/vc121 strength.
             val edgeRgb = accent and 0x00FFFFFFL
             drawRect(brush = Brush.radialGradient(
-                colors = listOf(Color(edgeRgb), Color(edgeRgb), Color((0x38L shl 24) or edgeRgb)),
+                colors = listOf(Color(edgeRgb), Color(edgeRgb), Color((EDGE_GLOW_ALPHA shl 24) or edgeRgb)),
                 center = Offset(size.width / 2f, size.height / 2f),
                 radius = maxOf(size.width, size.height) * 0.72f,
             ))
